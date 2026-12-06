@@ -75,12 +75,17 @@ Fill in the team’s actual commands here:
 
 ```text
 # Install the environment
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
 
-# Generate baseline data
+# Generate baseline data (preset | random_fourier | custom_equation)
+.\.venv\Scripts\python.exe src/data_generator/baseline_generator.py --mode preset --preset figure8
 
 # Generate advanced data
+# TODO
 
 # Run the algorithm
+.\.venv\Scripts\python.exe src/algorithm/baseline_factor_graph.py data/baseline/baseline_preset --plot artifacts/baseline_preset.png
 
 # Run the evaluator
+# TODO
 ```

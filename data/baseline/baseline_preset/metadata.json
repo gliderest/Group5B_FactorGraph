@@ -1,0 +1,14 @@
+{
+  "mode": "preset",
+  "preset_name": "figure8",
+  "equation": "figure8: x=30.0*sin(0.2*t), y=15.0*sin(0.4*t)",
+  "duration_s": 30.0,
+  "imu_hz": 50.0,
+  "gps_hz": 2.0,
+  "accel_noise_std": 0.15,
+  "gyro_noise_std": 0.02,
+  "gps_noise_std": 1.2,
+  "seed": 42,
+  "n_imu": 1501,
+  "n_gps": 61
+}

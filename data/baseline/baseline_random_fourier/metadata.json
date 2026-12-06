@@ -1,0 +1,14 @@
+{
+  "mode": "random_fourier",
+  "preset_name": null,
+  "equation": "x(t)=13.13*sin(0.249*t+5.64) + 3.96*sin(0.518*t+1.89) + 1.69*sin(0.753*t+5.16); y(t)=11.08*sin(0.197*t+1.90) + 4.16*sin(0.441*t+2.80) + 4.07*sin(0.752*t+6.25)",
+  "duration_s": 30.0,
+  "imu_hz": 50.0,
+  "gps_hz": 2.0,
+  "accel_noise_std": 0.15,
+  "gyro_noise_std": 0.02,
+  "gps_noise_std": 1.2,
+  "seed": 7,
+  "n_imu": 1501,
+  "n_gps": 61
+}

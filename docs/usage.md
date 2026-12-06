@@ -2,16 +2,43 @@
 
 ## Installation
 
-TODO
+Create/activate the project virtual environment (`.venv`, Python 3.11+) and install dependencies from `requirements.txt`:
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+```
 
 ## Data generation
 
-TODO
+Run [`src/data_generator/baseline_generator.py`](../src/data_generator/baseline_generator.py) using one of the three ground-truth modes:
+
+1. **Preset trajectory** (`figure8` or `circle`):
+   ```powershell
+   .\.venv\Scripts\python.exe src/data_generator/baseline_generator.py --mode preset --preset figure8
+   ```
+2. **Random Fourier nonlinear trajectory** (controlled by `--seed`):
+   ```powershell
+   .\.venv\Scripts\python.exe src/data_generator/baseline_generator.py --mode random_fourier --seed 7
+   ```
+3. **Custom equation** (user-provided `x(t)` and `y(t)` expressions):
+   ```powershell
+   .\.venv\Scripts\python.exe src/data_generator/baseline_generator.py --mode custom_equation --x-expr "20*cos(0.15*t) + 5*sin(0.45*t)" --y-expr "20*sin(0.15*t)"
+   ```
+
+Each run writes `imu.csv`, `gps.csv`, `ground_truth.csv`, and `metadata.json` to `data/baseline/baseline_<mode>/` (override with `--output-dir`).
+
+Optional parameters: `--duration` (s), `--imu-hz`, `--gps-hz`, `--seed`, `--output-dir`.
 
 ## Running the algorithm
 
-TODO
+Run the basic Factor-Graph INS/GPS baseline ([`src/algorithm/baseline_factor_graph.py`](../src/algorithm/baseline_factor_graph.py)) on a generated dataset folder, optionally saving a trajectory plot:
+
+```powershell
+.\.venv\Scripts\python.exe src/algorithm/baseline_factor_graph.py data/baseline/baseline_preset --plot artifacts/baseline_preset.png
+```
+
+The script prints position RMSE (in meters) for open-loop IMU dead reckoning, raw GPS, and the Factor-Graph estimate.
 
 ## Evaluation
 
-TODO
+TODO (dedicated evaluator script in `src/evaluator/` will be added for advanced datasets and cross-team benchmarking).
