@@ -84,8 +84,8 @@ Fill in the team’s actual commands here:
 # TODO
 
 # Run the algorithm
-.\.venv\Scripts\python.exe src/algorithm/baseline_factor_graph.py data/baseline/baseline_preset --plot artifacts/baseline_preset.png
+.\.venv\Scripts\python.exe src/algorithm/baseline_factor_graph.py data/baseline/baseline_preset --output artifacts/est_preset.csv --plot artifacts/baseline_preset.png
 
 # Run the evaluator
-# TODO
+.\.venv\Scripts\python.exe src/evaluator/baseline_evaluator.py data/baseline/baseline_preset artifacts/est_preset.csv --plot artifacts/eval_preset.png --report artifacts/eval_preset.json
 ```

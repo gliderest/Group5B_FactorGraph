@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import csv
 import json
 from dataclasses import dataclass
 from pathlib import Path
@@ -194,7 +195,9 @@ def _load_csv_dataset(dataset_dir: Path) -> tuple[dict, np.ndarray, np.ndarray, 
 
 
 def run_baseline_fusion(
-    dataset_dir: Path, plot_path: Path | None = None
+    dataset_dir: Path,
+    plot_path: Path | None = None,
+    output_csv: Path | None = None,
 ) -> dict[str, float]:
     """Load CSV dataset, build basic factor graph, solve, and compute RMSE."""
     (
@@ -241,6 +244,13 @@ def run_baseline_fusion(
 
     est_states = graph.solve(init_traj)
 
+    if output_csv is not None:
+        output_csv.parent.mkdir(parents=True, exist_ok=True)
+        with output_csv.open("w", newline="", encoding="utf-8") as f:
+            writer = csv.writer(f)
+            writer.writerow(["t", "x", "y", "vx", "vy", "theta"])
+            writer.writerows(np.column_stack([t_imu, est_states]).tolist())
+
     fg_pos_rmse = float(np.sqrt(np.mean(np.sum((est_states[:, :2] - true_pos) ** 2, axis=1))))
     imu_pos_rmse = float(np.sqrt(np.mean(np.sum((init_traj[:, :2] - true_pos) ** 2, axis=1))))
     gps_pos_rmse = float(
@@ -275,9 +285,14 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Basic Factor-Graph INS/GPS baseline")
     parser.add_argument("dataset", type=Path, help="Path to baseline CSV dataset folder")
     parser.add_argument("--plot", type=Path, default=None, help="Optional output plot path")
+    parser.add_argument(
+        "--output", type=Path, default=None, help="Optional output estimated trajectory CSV"
+    )
     args = parser.parse_args()
 
-    metrics = run_baseline_fusion(args.dataset, plot_path=args.plot)
+    metrics = run_baseline_fusion(
+        args.dataset, plot_path=args.plot, output_csv=args.output
+    )
     print(json.dumps(metrics, indent=2))
 
 

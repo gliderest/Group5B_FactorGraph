@@ -31,14 +31,20 @@ Optional parameters: `--duration` (s), `--imu-hz`, `--gps-hz`, `--seed`, `--outp
 
 ## Running the algorithm
 
-Run the basic Factor-Graph INS/GPS baseline ([`src/algorithm/baseline_factor_graph.py`](../src/algorithm/baseline_factor_graph.py)) on a generated dataset folder, optionally saving a trajectory plot:
+Run the basic Factor-Graph INS/GPS baseline ([`src/algorithm/baseline_factor_graph.py`](../src/algorithm/baseline_factor_graph.py)) on a generated dataset folder, optionally saving the estimated trajectory CSV (`--output`) and a trajectory plot (`--plot`):
 
 ```powershell
-.\.venv\Scripts\python.exe src/algorithm/baseline_factor_graph.py data/baseline/baseline_preset --plot artifacts/baseline_preset.png
+.\.venv\Scripts\python.exe src/algorithm/baseline_factor_graph.py data/baseline/baseline_preset --output artifacts/est_preset.csv --plot artifacts/baseline_preset.png
 ```
 
 The script prints position RMSE (in meters) for open-loop IMU dead reckoning, raw GPS, and the Factor-Graph estimate.
 
 ## Evaluation
 
-TODO (dedicated evaluator script in `src/evaluator/` will be added for advanced datasets and cross-team benchmarking).
+Validate the dataset and evaluate an estimated trajectory CSV against `ground_truth.csv` using [`src/evaluator/baseline_evaluator.py`](../src/evaluator/baseline_evaluator.py):
+
+```powershell
+.\.venv\Scripts\python.exe src/evaluator/baseline_evaluator.py data/baseline/baseline_preset artifacts/est_preset.csv --plot artifacts/eval_preset.png --report artifacts/eval_preset.json
+```
+
+This outputs `pos_rmse_m`, `pos_max_err_m`, `vel_rmse_mps`, `heading_rmse_rad`, and `heading_rmse_deg`.
