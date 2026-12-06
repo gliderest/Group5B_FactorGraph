@@ -20,7 +20,7 @@ This is only the initial plan. Record all changes in the work log.
 
 | Area | Person responsible | Collaborators |
 |---|---|---|
-| Data generator |  |  |
-| Algorithm |  |  |
-| Evaluator/testing |  |  |
-| Documentation/demo |  |  |
+| Data generator | Nguyen Quang Dung | Doan Thi Thanh Thuy |
+| Algorithm | Doan Thi Thanh Thuy | Bui Thai Son |
+| Evaluator/testing | Pham Huy Hoang | Nguyen Quang Dung |
+| Documentation/demo | Bui Thai Son | Pham Huy Hoang |
