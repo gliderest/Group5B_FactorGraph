@@ -1,7 +1,20 @@
 {
-  "pos_rmse_m": 0.5621270463378222,
-  "pos_max_err_m": 0.9570529512092871,
-  "vel_rmse_mps": 0.05613317799403651,
-  "heading_rmse_rad": 0.006345938850270937,
-  "heading_rmse_deg": 0.3635955131686267
+  "IMU Dead Reckoning": {
+    "pos_rmse_m": 1.3576651017432986,
+    "pos_max_err_m": 2.930726239695917,
+    "vel_rmse_mps": 0.11678993727047272,
+    "heading_rmse_deg": 0.3881816615665926
+  },
+  "Raw GPS": {
+    "pos_rmse_m": 1.7589824500402453,
+    "pos_max_err_m": 3.9181856785266453,
+    "vel_rmse_mps": null,
+    "heading_rmse_deg": null
+  },
+  "Factor Graph (Baseline)": {
+    "pos_rmse_m": 0.5621270463378222,
+    "pos_max_err_m": 0.9570529512092871,
+    "vel_rmse_mps": 0.05613317799403651,
+    "heading_rmse_deg": 0.3635955131686267
+  }
 }

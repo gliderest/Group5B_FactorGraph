@@ -41,10 +41,10 @@ The script prints position RMSE (in meters) for open-loop IMU dead reckoning, ra
 
 ## Evaluation
 
-Validate the dataset and evaluate an estimated trajectory CSV against `ground_truth.csv` using [`src/evaluator/baseline_evaluator.py`](../src/evaluator/baseline_evaluator.py):
+Validate the dataset and print a comparison evaluation table against `ground_truth.csv` using [`src/evaluator/baseline_evaluator.py`](../src/evaluator/baseline_evaluator.py):
 
 ```powershell
-.\.venv\Scripts\python.exe src/evaluator/baseline_evaluator.py data/baseline/baseline_preset artifacts/est_preset.csv --plot artifacts/eval_preset.png --report artifacts/eval_preset.json
+.\.venv\Scripts\python.exe src/evaluator/baseline_evaluator.py data/baseline/baseline_preset artifacts/est_preset.csv --table artifacts/eval_preset.md --report artifacts/eval_preset.json
 ```
 
-This outputs `pos_rmse_m`, `pos_max_err_m`, `vel_rmse_mps`, `heading_rmse_rad`, and `heading_rmse_deg`.
+This outputs a comparison table (`Pos RMSE (m)`, `Pos Max Err (m)`, `Vel RMSE (m/s)`, `Heading RMSE (deg)`) for IMU Dead Reckoning, Raw GPS, and Factor Graph (Baseline).

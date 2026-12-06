@@ -1,13 +1,13 @@
 # Evaluator and validator
 
-[`baseline_evaluator.py`](baseline_evaluator.py) validates a baseline CSV dataset folder and evaluates an estimated trajectory CSV (`t, x, y, vx, vy, theta`) against `ground_truth.csv`.
+[`baseline_evaluator.py`](baseline_evaluator.py) validates a baseline CSV dataset folder and prints a comparison evaluation table for **IMU Dead Reckoning**, **Raw GPS**, and **Factor Graph (Baseline)** against `ground_truth.csv`.
 
 ## Metrics and units
 
-- **`pos_rmse_m`** (`m`): $\sqrt{\frac{1}{N}\sum_{k=1}^N \|\hat{\mathbf{p}}_k - \mathbf{p}_k\|_2^2}$
-- **`pos_max_err_m`** (`m`): $\max_k \|\hat{\mathbf{p}}_k - \mathbf{p}_k\|_2$
-- **`vel_rmse_mps`** (`m/s`): $\sqrt{\frac{1}{N}\sum_{k=1}^N \|\hat{\mathbf{v}}_k - \mathbf{v}_k\|_2^2}$
-- **`heading_rmse_rad`** (`rad`) / **`heading_rmse_deg`** (`deg`): RMSE of wrapped heading error $\operatorname{wrap}(\hat{\theta}_k - \theta_k) \in [-\pi, \pi]$
+- **`Pos RMSE (m)`** (`m`): $\sqrt{\frac{1}{N}\sum_{k=1}^N \|\hat{\mathbf{p}}_k - \mathbf{p}_k\|_2^2}$
+- **`Pos Max Err (m)`** (`m`): $\max_k \|\hat{\mathbf{p}}_k - \mathbf{p}_k\|_2$
+- **`Vel RMSE (m/s)`** (`m/s`): $\sqrt{\frac{1}{N}\sum_{k=1}^N \|\hat{\mathbf{v}}_k - \mathbf{v}_k\|_2^2}$
+- **`Heading RMSE (deg)`** (`deg`): $\frac{180}{\pi}\sqrt{\frac{1}{N}\sum_{k=1}^N \operatorname{wrap}(\hat{\theta}_k - \theta_k)^2}$
 
 ## Validity conditions and error handling
 
@@ -18,5 +18,5 @@
 ## How to run
 
 ```powershell
-.\.venv\Scripts\python.exe src/evaluator/baseline_evaluator.py data/baseline/baseline_preset artifacts/est_preset.csv --plot artifacts/eval_preset.png --report artifacts/eval_preset.json
+.\.venv\Scripts\python.exe src/evaluator/baseline_evaluator.py data/baseline/baseline_preset artifacts/est_preset.csv --table artifacts/eval_preset.md --report artifacts/eval_preset.json
 ```
