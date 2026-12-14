@@ -29,6 +29,16 @@ Each run writes `imu.csv`, `gps.csv`, `ground_truth.csv`, and `metadata.json` to
 
 Optional parameters: `--duration` (s), `--imu-hz`, `--gps-hz`, `--seed`, `--output-dir`.
 
+### Advanced v1 3D Data Generation
+
+Run [`src/data_generator/advanced_generator.py`](../src/data_generator/advanced_generator.py) with a YAML scenario config from `configs/scenarios/` (`nominal_3d.yaml`, `gps_outage.yaml`, `gps_outliers.yaml`, `full_challenge.yaml`):
+
+```powershell
+.\.venv\Scripts\python.exe src/data_generator/advanced_generator.py --config configs/scenarios/full_challenge.yaml
+```
+
+Each run writes `imu.csv`, `gps.csv`, `ground_truth.csv`, and `metadata.json` to `data/advanced/<scenario_name>/`.
+
 ## Running the algorithm
 
 Run the basic Factor-Graph INS/GPS baseline ([`src/algorithm/baseline_factor_graph.py`](../src/algorithm/baseline_factor_graph.py)) on a generated dataset folder, optionally saving the estimated trajectory CSV (`--output`) and a trajectory plot (`--plot`):
@@ -48,3 +58,13 @@ Validate the dataset and print a comparison evaluation table against `ground_tru
 ```
 
 This outputs a comparison table (`Pos RMSE (m)`, `Pos Max Err (m)`, `Vel RMSE (m/s)`, `Heading RMSE (deg)`) for IMU Dead Reckoning, Raw GPS, and Factor Graph (Baseline).
+
+### Advanced v1 3D Algorithm & Evaluation
+
+Run [`src/algorithm/advanced_factor_graph.py`](../src/algorithm/advanced_factor_graph.py) and [`src/evaluator/advanced_evaluator.py`](../src/evaluator/advanced_evaluator.py) on any scenario in `data/advanced/` (`nominal_3d`, `gps_outage`, `gps_outliers`, `full_challenge`):
+
+```powershell
+$env:PYTHONPATH="."
+.\.venv\Scripts\python.exe src/algorithm/advanced_factor_graph.py data/advanced/full_challenge --output artifacts/est_full_challenge.csv
+.\.venv\Scripts\python.exe src/evaluator/advanced_evaluator.py data/advanced/full_challenge artifacts/est_full_challenge.csv --table artifacts/eval_full_challenge.md
+```

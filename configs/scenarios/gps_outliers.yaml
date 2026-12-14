@@ -1,0 +1,20 @@
+scenario_name: gps_outliers
+mode: random_fourier
+duration_s: 40.0
+imu_hz: 100.0
+gps_hz: 2.0
+seed: 7
+
+accel_noise_std: 0.08
+gyro_noise_std: 0.008
+accel_bias_init_std: 0.15
+accel_bias_rw_std: 0.005
+gyro_bias_init_std: 0.01
+gyro_bias_rw_std: 0.0005
+
+lever_arm_b: [0.20, -0.15, 0.10]
+gps_time_offset_s: 0.03
+gps_noise_std: [1.0, 1.0, 1.8]
+gps_outages: []
+gps_outlier_prob: 0.08
+gps_outlier_std: 18.0

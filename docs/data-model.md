@@ -34,16 +34,32 @@ Each generated dataset is saved as a folder containing separated CSV files and m
 
 ## Advanced model
 
-TODO (planned: 3D kinematics, IMU bias random walk, GPS outages, GPS outliers/multipath, and time synchronization / lever-arm offsets).
+The v1 full 3D (6-DoF) generator ([`src/data_generator/advanced_generator.py`](../src/data_generator/advanced_generator.py)) extends the baseline to realistic UAV/UGV inertial-GPS scenarios in the ENU world frame ($\mathbf{g} = [0, 0, -9.81]^T\text{ m/s}^2$):
+
+1. **6-DoF Trajectory & Attitude**:
+   - Supports 3D `preset` (`spiral_3d`, `figure8_3d`), `random_fourier`, and `custom_equation` (`x(t), y(t), z(t)`).
+   - Smooth ZYX Euler attitude (`roll, pitch, yaw`) computed from velocity and lateral turn acceleration, with exact discrete-time body angular velocity $\boldsymbol{\omega}_b(t_k)$ derived from $R_{wb}(t_k)^T R_{wb}(t_{k+1}) \in SO(3)$.
+2. **IMU Sensor Model (100 Hz default)**:
+   - Specific force: $\tilde{\mathbf{f}}_b(t_k) = R_{wb}(t_k)^T (\mathbf{a}_w(t_k) - \mathbf{g}) + \mathbf{b}_a(t_k) + \mathbf{n}_a$
+   - Gyroscope: $\tilde{\boldsymbol{\omega}}_b(t_k) = \boldsymbol{\omega}_b(t_k) + \mathbf{b}_g(t_k) + \mathbf{n}_g$
+   - **Bias drift**: Turn-on bias $\mathbf{b}(0) \sim \mathcal{N}(\mathbf{0}, \sigma_{b0}^2 I_3)$ plus random walk $\mathbf{b}_{k+1} = \mathbf{b}_k + \mathcal{N}(\mathbf{0}, \sigma_{rw}^2 \Delta t \, I_3)$.
+3. **GPS Measurement Model (2 Hz default)**:
+   - **Lever-arm offset** ($\mathbf{l}_b$): $\mathbf{p}_{\text{ant}}(t) = \mathbf{p}(t) + R_{wb}(t)\mathbf{l}_b$
+   - **Time-sync offset** ($\Delta t_{\text{sync}}$): reported GPS timestamp $t_{\text{gps}} = t_{\text{imu}} + \Delta t_{\text{sync}}$
+   - **Outages**: configurable `[start_s, end_s]` windows where GPS samples are dropped
+   - **Outliers (multipath)**: with probability $p_{\text{outlier}}$, adds large heavy-tailed position error ($\sigma_{\text{outlier}} \approx 15\text{–}20\text{ m}$)
+4. **Output CSV format (`data/advanced/<scenario_name>/`)**:
+   - `imu.csv`: `t, ax, ay, az, gx, gy, gz`
+   - `gps.csv`: `t, x, y, z`
+   - `ground_truth.csv`: `t, x, y, z, vx, vy, vz, roll, pitch, yaw, bax, bay, baz, bgx, bgy, bgz`
+   - `metadata.json`: full scenario parameters, noise/bias stds, `lever_arm_b`, `gps_time_offset_s`, `gps_outages`, `n_gps_outliers`.
 
 ## Real-world justification
 
-- High-rate IMU (50 Hz) combined with low-rate GPS (2 Hz) reflects typical UAV/UGV sensor rates where dead-reckoning drifts rapidly without periodic global position updates.
-- White Gaussian noise models represent nominal datasheet sensor noise before adding colored bias drift or environmental faults in the advanced model.
+- High-rate IMU (50–100 Hz) combined with low-rate GPS (2 Hz) reflects typical UAV/UGV sensor rates where dead-reckoning drifts rapidly without periodic global position updates.
+- Bias random walk, gravity projection, lever-arm offset, time-synchronization lag, GPS outages (urban canyon/tunnels), and multipath outliers match the core challenges listed in `factor_graph.jpg` and standard MEMS-INS/GNSS literature.
 
 ## Model limitations
 
-The current baseline model does **not** simulate:
-- 3D attitude (roll, pitch), gravity vector, or Earth rotation.
-- Time-varying IMU biases (accelerometer/gyroscope bias random walk) or scale-factor errors.
-- GPS signal outages, multipath outliers, non-Gaussian noise, sensor time-offset, or IMU–GPS lever-arm offset.
+- **Baseline (`baseline_generator.py`)**: 2D only, no gravity, no IMU bias, no GPS outages/outliers, no lever-arm or time offset.
+- **Advanced v1 (`advanced_generator.py`)**: Does not simulate Earth curvature/Coriolis terms (assumes local ENU tangent plane), IMU scale-factor/misalignment matrices, or barometric/magnetometer sensors.

@@ -81,11 +81,13 @@ Fill in the team’s actual commands here:
 .\.venv\Scripts\python.exe src/data_generator/baseline_generator.py --mode preset --preset figure8
 
 # Generate advanced data
-# TODO
+.\.venv\Scripts\python.exe src/data_generator/advanced_generator.py --config configs/scenarios/full_challenge.yaml
 
-# Run the algorithm
+# Run the algorithm (baseline 2D / advanced v1 3D)
 .\.venv\Scripts\python.exe src/algorithm/baseline_factor_graph.py data/baseline/baseline_preset --output artifacts/est_preset.csv --plot artifacts/baseline_preset.png
+.\.venv\Scripts\python.exe src/algorithm/advanced_factor_graph.py data/advanced/full_challenge --output artifacts/est_full_challenge.csv
 
-# Run the evaluator
+# Run the evaluator (baseline 2D / advanced v1 3D)
 .\.venv\Scripts\python.exe src/evaluator/baseline_evaluator.py data/baseline/baseline_preset artifacts/est_preset.csv --table artifacts/eval_preset.md --report artifacts/eval_preset.json
+$env:PYTHONPATH="."; .\.venv\Scripts\python.exe src/evaluator/advanced_evaluator.py data/advanced/full_challenge artifacts/est_full_challenge.csv --table artifacts/eval_full_challenge.md
 ```

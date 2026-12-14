@@ -1,0 +1,38 @@
+{
+  "version": "1.0",
+  "scenario_name": "gps_outliers",
+  "mode": "random_fourier",
+  "equation": "x(t)=13.50*sin(0.187*t+5.64) + 4.35*sin(0.389*t+1.89) + 2.02*sin(0.565*t+5.16); y(t)=11.62*sin(0.148*t+1.90) + 4.53*sin(0.331*t+2.80) + 4.21*sin(0.564*t+6.25); z(t)=10+3.37*sin(0.143*t+6.21) + 0.99*sin(0.258*t+3.85) + 0.54*sin(0.487*t+3.24)",
+  "duration_s": 40.0,
+  "imu_hz": 100.0,
+  "gps_hz": 2.0,
+  "seed": 7,
+  "gravity_enu": [
+    0.0,
+    0.0,
+    -9.81
+  ],
+  "accel_noise_std": 0.08,
+  "gyro_noise_std": 0.008,
+  "accel_bias_init_std": 0.15,
+  "accel_bias_rw_std": 0.005,
+  "gyro_bias_init_std": 0.01,
+  "gyro_bias_rw_std": 0.0005,
+  "lever_arm_b": [
+    0.2,
+    -0.15,
+    0.1
+  ],
+  "gps_time_offset_s": 0.03,
+  "gps_noise_std": [
+    1.0,
+    1.0,
+    1.8
+  ],
+  "gps_outages": [],
+  "gps_outlier_prob": 0.08,
+  "gps_outlier_std": 18.0,
+  "n_imu": 4001,
+  "n_gps": 81,
+  "n_gps_outliers": 6
+}

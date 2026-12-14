@@ -1,0 +1,24 @@
+scenario_name: full_challenge
+mode: custom_equation
+x_expr: "28*cos(0.18*t) + 6*sin(0.54*t)"
+y_expr: "24*sin(0.18*t) + 5*cos(0.36*t)"
+z_expr: "12 + 0.25*t + 3*sin(0.3*t)"
+duration_s: 45.0
+imu_hz: 100.0
+gps_hz: 2.0
+seed: 2026
+
+accel_noise_std: 0.10
+gyro_noise_std: 0.01
+accel_bias_init_std: 0.18
+accel_bias_rw_std: 0.006
+gyro_bias_init_std: 0.012
+gyro_bias_rw_std: 0.0006
+
+lever_arm_b: [0.35, -0.12, 0.18]
+gps_time_offset_s: 0.03
+gps_noise_std: [1.2, 1.2, 2.0]
+gps_outages:
+  - [12.0, 20.0]
+gps_outlier_prob: 0.06
+gps_outlier_std: 20.0
