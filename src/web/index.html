@@ -156,6 +156,7 @@
     <button id="runBtn" onclick="runFusion()">Chạy Real-Time v2</button>
     <button id="stopBtn" class="stop-btn" onclick="stopStream()" style="display:none;" disabled>Dừng</button>
     <span id="status"></span>
+    <p>Nhấp tên đường trong chú giải để ẩn hoặc hiện. IMU thô ở V1 có thể trôi xa do tích phân bias. V2 hiển thị các điểm GPS đo tại ăng-ten, kể cả ngoại lai.</p>
     <span id="gpsBadge"></span>
   </div>
 
@@ -189,8 +190,8 @@
     <ul style="margin: 0; padding-left: 20px;">
       <li><b style="color:#111827;">Reference Path (Đen):</b> Quỹ đạo tham chiếu chuẩn cần bay theo.</li>
       <li><b style="color:#2563eb;">GPS Measurements (Chấm xanh dương):</b> Vị trí đo được từ GPS (chứa nhiễu đo và các điểm ngoại lai Outlier bị nhảy xa ~18m).</li>
-      <li><b style="color:#dc2626;">Drone (No FG) (Đỏ nét đứt):</b> Drone chỉ dùng GPS thô + tích phân IMU không khử bias. Khi gặp Outlier, drone bị giật mạnh về phía điểm sai lệch; khi mất GPS (Outage), drone trôi dạt do sai số tích lũy từ bias IMU.</li>
-      <li><b style="color:#059669;">Drone + FG v2 (Xanh lá):</b> Drone kết hợp Factor Graph cửa sổ trượt (Sliding-Window Real-Time) ước lượng đồng thời vị trí, vận tốc, góc xoay và bias IMU, đồng thời dùng hàm trọng số Cauchy loại bỏ Outlier để giữ chuyến bay ổn định và bám sát quỹ đạo.</li>
+      <li><b style="color:#dc2626;">IMU only (Đỏ nét đứt):</b> Quỹ đạo thực của drone mô phỏng khi bộ điều khiển chỉ dùng ước lượng từ IMU sau khởi tạo. Không cập nhật GPS. Sai số tích lũy do bias có thể khiến drone bay lệch xa mục tiêu.</li>
+      <li><b style="color:#059669;">Drone + FG v2 (Xanh lá):</b> Drone kết hợp Factor Graph cửa sổ trượt (Sliding-Window Real-Time) ước lượng đồng thời vị trí, vận tốc, góc xoay và bias IMU, đồng thời dùng lệnh gia tốc và giảm trọng số GPS có sai số lớn để giữ chuyến bay ổn định và bám sát quỹ đạo.</li>
     </ul>
   </div>
 
@@ -283,10 +284,10 @@
     function initV2LivePlots() {
       Plotly.newPlot("plot3d", [
         { type: "scatter3d", mode: "lines", name: "Reference Path", x: [], y: [], z: [], line: { color: "black", width: 4 } },
-        { type: "scatter3d", mode: "lines", name: "Drone (No FG)", x: [], y: [], z: [], line: { color: "red", width: 3, dash: "dash" } },
-        { type: "scatter3d", mode: "lines", name: "Drone + FG v2 (Real-Time)", x: [], y: [], z: [], line: { color: "#059669", width: 4 } },
-        { type: "scatter3d", mode: "markers", name: "GPS Measurements", x: [], y: [], z: [], marker: { color: "#2563eb", size: 4, opacity: 0.65 } },
-        { type: "scatter3d", mode: "markers", name: "Pos (No FG)", x: [], y: [], z: [], marker: { color: "red", size: 7 }, showlegend: false },
+        { type: "scatter3d", mode: "lines", name: "IMU only", x: [], y: [], z: [], line: { color: "red", width: 3, dash: "dash" } },
+        { type: "scatter3d", mode: "lines", name: "FG v2 (IMU + GPS)", x: [], y: [], z: [], line: { color: "#059669", width: 4 } },
+        { type: "scatter3d", mode: "markers", name: "GPS v2 (ăng-ten)", x: [], y: [], z: [], marker: { color: "#2563eb", size: 5, opacity: 0.9 } },
+        { type: "scatter3d", mode: "markers", name: "Pos (IMU only)", x: [], y: [], z: [], marker: { color: "red", size: 7 }, showlegend: false },
         { type: "scatter3d", mode: "markers", name: "Pos (FG v2)", x: [], y: [], z: [], marker: { color: "#059669", size: 8 }, showlegend: false },
       ], {
         title: "v2 Closed-Loop 3D Flight Path (Real-Time)",
@@ -296,10 +297,10 @@
 
       Plotly.newPlot("plot2d", [
         { type: "scatter", mode: "lines", name: "Reference Path", x: [], y: [], line: { color: "black", width: 2.5 } },
-        { type: "scatter", mode: "lines", name: "Drone (No FG)", x: [], y: [], line: { color: "red", width: 1.8, dash: "dash" } },
-        { type: "scatter", mode: "lines", name: "Drone + FG v2 (Real-Time)", x: [], y: [], line: { color: "#059669", width: 2.5 } },
-        { type: "scatter", mode: "markers", name: "GPS Measurements", x: [], y: [], marker: { color: "#2563eb", size: 6, opacity: 0.65 } },
-        { type: "scatter", mode: "markers", name: "Pos (No FG)", x: [], y: [], marker: { color: "red", size: 8, symbol: "circle" }, showlegend: false },
+        { type: "scatter", mode: "lines", name: "IMU only", x: [], y: [], line: { color: "red", width: 1.8, dash: "dash" } },
+        { type: "scatter", mode: "lines", name: "FG v2 (IMU + GPS)", x: [], y: [], line: { color: "#059669", width: 2.5 } },
+        { type: "scatter", mode: "markers", name: "GPS v2 (ăng-ten)", x: [], y: [], marker: { color: "#2563eb", size: 8, opacity: 0.9 } },
+        { type: "scatter", mode: "markers", name: "Pos (IMU only)", x: [], y: [], marker: { color: "red", size: 8, symbol: "circle" }, showlegend: false },
         { type: "scatter", mode: "markers", name: "Pos (FG v2)", x: [], y: [], marker: { color: "#059669", size: 9, symbol: "circle" }, showlegend: false },
       ], {
         title: "v2 Closed-Loop XY Flight Path (Real-Time)",
@@ -346,29 +347,16 @@
             if (ev.type === "error") {
               throw new Error(ev.error || "Stream error");
             } else if (ev.type === "chunk") {
+              // Append measurements with the flight paths in one draw per plot.
+              const traces = [ev.ref, ev.nofg, ev.fgv2, ev.gps];
+              const xy = {
+                x: traces.map(series => series.x),
+                y: traces.map(series => series.y),
+              };
               Plotly.extendTraces("plot3d", {
-                x: [ev.ref.x, ev.nofg.x, ev.fgv2.x],
-                y: [ev.ref.y, ev.nofg.y, ev.fgv2.y],
-                z: [ev.ref.z, ev.nofg.z, ev.fgv2.z],
-              }, [0, 1, 2]);
-
-              Plotly.extendTraces("plot2d", {
-                x: [ev.ref.x, ev.nofg.x, ev.fgv2.x],
-                y: [ev.ref.y, ev.nofg.y, ev.fgv2.y],
-              }, [0, 1, 2]);
-
-              if (ev.gps && ev.gps.x && ev.gps.x.length > 0) {
-                Plotly.extendTraces("plot3d", {
-                  x: [ev.gps.x],
-                  y: [ev.gps.y],
-                  z: [ev.gps.z],
-                }, [3]);
-
-                Plotly.extendTraces("plot2d", {
-                  x: [ev.gps.x],
-                  y: [ev.gps.y],
-                }, [3]);
-              }
+                ...xy, z: traces.map(series => series.z),
+              }, [0, 1, 2, 3]);
+              Plotly.extendTraces("plot2d", xy, [0, 1, 2, 3]);
 
               const nIdx = ev.nofg.x.length - 1;
               const fIdx = ev.fgv2.x.length - 1;
@@ -416,13 +404,13 @@
       const tbody = document.querySelector("#evalTable tbody");
       tbody.innerHTML = `
         <tr>
-          <td>Drone (No FG / Raw GPS+IMU)</td>
+          <td>IMU only</td>
           <td>${fmt(m.tracking_rmse_no_fg_m)}</td>
           <td>${fmt(m.tracking_max_no_fg_m)}</td>
           <td>N/A</td><td>N/A</td><td>N/A</td><td>N/A</td>
         </tr>
         <tr class="highlight">
-          <td>Drone + Real-Time FG v2 (${fmt(m.mean_solve_time_ms)} ms/step)</td>
+          <td>FG v2 (IMU + GPS) (${fmt(m.mean_solve_time_ms)} ms/keyframe)</td>
           <td>${fmt(m.tracking_rmse_fg_v2_m)}</td>
           <td>${fmt(m.tracking_max_fg_v2_m)}</td>
           <td>N/A</td><td>N/A</td><td>N/A</td><td>N/A</td>
@@ -438,16 +426,16 @@
 
       Plotly.newPlot("plot3d", [
         { type: "scatter3d", mode: "lines", name: "Reference Path", x: ref.x, y: ref.y, z: ref.z, line: { color: "black", width: 4 } },
-        { type: "scatter3d", mode: "lines", name: "Drone (No FG)", x: nofg.x, y: nofg.y, z: nofg.z, line: { color: "red", width: 3, dash: "dash" } },
-        { type: "scatter3d", mode: "lines", name: "Drone + FG v2 (Real-Time)", x: fgv2.x, y: fgv2.y, z: fgv2.z, line: { color: "#059669", width: 4 } },
-        { type: "scatter3d", mode: "markers", name: "GPS Measurements", x: gps.x, y: gps.y, z: gps.z, marker: { color: "#2563eb", size: 4, opacity: 0.65 } },
+        { type: "scatter3d", mode: "lines", name: "IMU only", x: nofg.x, y: nofg.y, z: nofg.z, line: { color: "red", width: 3, dash: "dash" } },
+        { type: "scatter3d", mode: "lines", name: "FG v2 (IMU + GPS)", x: fgv2.x, y: fgv2.y, z: fgv2.z, line: { color: "#059669", width: 4 } },
+        { type: "scatter3d", mode: "markers", name: "GPS v2 (ăng-ten)", x: gps.x, y: gps.y, z: gps.z, marker: { color: "#2563eb", size: 5, opacity: 0.9 } },
       ], { title: "v2 Closed-Loop 3D Flight Path", margin: { l: 0, r: 0, b: 0, t: 36 } });
 
       Plotly.newPlot("plot2d", [
         { type: "scatter", mode: "lines", name: "Reference Path", x: ref.x, y: ref.y, line: { color: "black", width: 2.5 } },
-        { type: "scatter", mode: "lines", name: "Drone (No FG)", x: nofg.x, y: nofg.y, line: { color: "red", width: 1.8, dash: "dash" } },
-        { type: "scatter", mode: "lines", name: "Drone + FG v2 (Real-Time)", x: fgv2.x, y: fgv2.y, line: { color: "#059669", width: 2.5 } },
-        { type: "scatter", mode: "markers", name: "GPS Measurements", x: gps.x, y: gps.y, marker: { color: "#2563eb", size: 6, opacity: 0.65 } },
+        { type: "scatter", mode: "lines", name: "IMU only", x: nofg.x, y: nofg.y, line: { color: "red", width: 1.8, dash: "dash" } },
+        { type: "scatter", mode: "lines", name: "FG v2 (IMU + GPS)", x: fgv2.x, y: fgv2.y, line: { color: "#059669", width: 2.5 } },
+        { type: "scatter", mode: "markers", name: "GPS v2 (ăng-ten)", x: gps.x, y: gps.y, marker: { color: "#2563eb", size: 8, opacity: 0.9 } },
       ], {
         title: "v2 Closed-Loop XY Flight Path",
         xaxis: { title: "x [m]", scaleanchor: "y" },
@@ -484,7 +472,7 @@
 
       const traces3d = [
         { type: "scatter3d", mode: "lines", name: "True", x: gt.x, y: gt.y, z: gt.z, line: { color: "black", width: 4 } },
-        { type: "scatter3d", mode: "lines", name: "IMU", x: imu.x, y: imu.y, z: imu.z, line: { color: "red", width: 3, dash: "dash" } },
+        { type: "scatter3d", mode: "lines", name: "IMU thô (không bù bias)", x: imu.x, y: imu.y, z: imu.z, line: { color: "red", width: 3, dash: "dash" } },
         { type: "scatter3d", mode: "markers", name: "GPS", x: gps.x, y: gps.y, z: gps.z, marker: { color: "#2563eb", size: 4, opacity: 0.7 } },
         { type: "scatter3d", mode: "lines", name: "Factor Graph (v1 3D)", x: est.x, y: est.y, z: est.z, line: { color: "#059669", width: 4 } },
       ];
@@ -492,7 +480,7 @@
 
       const traces2d = [
         { type: "scatter", mode: "lines", name: "True", x: gt.x, y: gt.y, line: { color: "black", width: 2.5 } },
-        { type: "scatter", mode: "lines", name: "IMU", x: imu.x, y: imu.y, line: { color: "red", width: 1.8, dash: "dash" } },
+        { type: "scatter", mode: "lines", name: "IMU thô (không bù bias)", x: imu.x, y: imu.y, line: { color: "red", width: 1.8, dash: "dash" } },
         { type: "scatter", mode: "markers", name: "GPS", x: gps.x, y: gps.y, marker: { color: "#2563eb", size: 6, opacity: 0.7 } },
         { type: "scatter", mode: "lines", name: "Factor Graph (v1 3D)", x: est.x, y: est.y, line: { color: "#059669", width: 2.5 } },
       ];

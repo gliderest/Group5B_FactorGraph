@@ -92,3 +92,12 @@ $env:PYTHONPATH="."; .\.venv\Scripts\python.exe src/algorithm/realtime_factor_gr
 .\.venv\Scripts\python.exe src/evaluator/baseline_evaluator.py data/baseline/baseline_preset artifacts/est_preset.csv --table artifacts/eval_preset.md --report artifacts/eval_preset.json
 $env:PYTHONPATH="."; .\.venv\Scripts\python.exe src/evaluator/advanced_evaluator.py data/advanced/full_challenge artifacts/est_full_challenge.csv --table artifacts/eval_full_challenge.md
 ```
+## V2 realtime và kiểm tra IMU
+
+Chạy từ thư mục gốc với các thư viện trong `requirements.txt`.
+
+```powershell
+python -m src.evaluator.realtime_evaluator
+```
+
+Xem [kết quả trước và sau](artifacts/v2_eval/README.md), [biểu đồ GPS và sai số](artifacts/v2_eval/tracking.png) và [ghi chú thuật toán, kiểm tra IMU](docs/v2_realtime.md). Web dùng 12 keyframe, CLI mặc định dùng 16. Để chạy riêng cấu hình web dùng `python -m src.algorithm.realtime_factor_graph_v2 --window-size 12`.

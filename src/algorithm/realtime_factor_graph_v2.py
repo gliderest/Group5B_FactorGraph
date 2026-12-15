@@ -11,7 +11,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
-from scipy.optimize import least_squares
+from scipy.sparse import csr_matrix, eye
+from scipy.sparse.linalg import spsolve
 from scipy.spatial.transform import Rotation
 
 from src.algorithm.advanced_factor_graph import (
@@ -65,10 +66,13 @@ class SlidingWindowFactorGraphV2:
         )
         self.imus: deque[PreintegratedImu] = deque()
         self.prior_std = np.array(
-            [0.35, 0.35, 0.35, 0.25, 0.25, 0.25, 0.05, 0.05, 0.05, 0.15, 0.15, 0.15, 0.012, 0.012, 0.012]
+            [0.35, 0.35, 0.35, 0.06, 0.06, 0.06, 0.015, 0.015, 0.015, 0.15, 0.15, 0.15, 0.012, 0.012, 0.012]
         )
         self.solve_times_ms: list[float] = []
-        self._sparsity_cache: dict[tuple[int, int], object] = {}
+        if window_size < 2:
+            raise ValueError("window_size must be >= 2")
+        self.anchor = init_state.copy()
+        self.commands = deque()
 
     @property
     def latest_state(self) -> np.ndarray:
@@ -82,6 +86,7 @@ class SlidingWindowFactorGraphV2:
         gps_xyz: np.ndarray | None = None,
         gps_std: np.ndarray | None = None,
         lever_arm_b: np.ndarray | None = None,
+        command_dv: np.ndarray | None = None,
     ) -> np.ndarray:
         """Add one new IMU-preintegrated keyframe (+ optional GPS) and solve sliding window."""
         t_start = time.perf_counter()
@@ -126,15 +131,22 @@ class SlidingWindowFactorGraphV2:
         self.nodes.append(node)
         self.imus.append(seg_factor)
 
-        # Marginalize oldest node when exceeding window_size
+        self.commands.append(command_dv)
+        # Transfer a fixed approximate prior only when the window slides.
         while len(self.nodes) > self.window_size:
             self.nodes.popleft()
             self.imus.popleft()
+            self.commands.popleft()
+            self.anchor = self.nodes[0].state.copy()
 
         # Build local factor graph over the sliding window
         n_win = len(self.nodes)
         graph = AdvancedFactorGraph3D(n_win)
-        graph.set_prior(self.nodes[0].state, self.prior_std)
+        std = self.prior_std.copy()
+        if self.nodes[0].kf_id == 0:
+            # Simulator starts with known pose and velocity, unknown biases.
+            std[:9] = [0.01] * 6 + [0.001] * 3
+        graph.set_prior(self.anchor, std)
 
         for idx, imu_f in enumerate(self.imus):
             graph.add_imu_factor(
@@ -158,7 +170,7 @@ class SlidingWindowFactorGraphV2:
             if n.gps_xyz is not None and n.gps_inv_std is not None and n.lever_arm_b is not None:
                 pred_ant = n.state[0:3] + _so3_exp(n.state[6:9]) @ n.lever_arm_b
                 r_norm = float(np.linalg.norm((pred_ant - n.gps_xyz) * n.gps_inv_std))
-                w = float(min(1.0, 4.5 / max(r_norm, 1e-6)))
+                w = 1.0 / (1.0 + (r_norm / 4.5) ** 4)
                 graph.add_gps_factor(
                     GpsFactor3D(
                         kf_idx=idx,
@@ -171,18 +183,50 @@ class SlidingWindowFactorGraphV2:
 
         init_win = np.stack([n.state for n in self.nodes], axis=0)
         cache = graph._build_cache()
-        sparsity = graph._sparsity_pattern().tocsr()
-        res = least_squares(
-            lambda x: graph._residual_vec(x, cache),
-            init_win.ravel(),
-            jac_sparsity=sparsity,
-            method="trf",
-            loss="linear",
-            ftol=1e-4,
-            xtol=1e-4,
-            max_nfev=120,
-        )
-        solved_win = res.x.reshape(n_win, STATE_DIM)
+        # The controller supplies commanded acceleration, never actual wind.
+        # White gusts accumulate as sqrt(N) * dt in delta velocity.
+        edges = np.array([i for i, dv in enumerate(self.commands) if dv is not None], dtype=int)
+        targets = np.array([self.commands[i] for i in edges])
+        sigma = np.array([0.35 * np.sqrt(self.imus[i].dt_ij / 100) for i in edges])
+
+        def residual(x):
+            base = graph._residual_vec(x, cache)
+            if not edges.size:
+                return base
+            v = x.reshape(-1, STATE_DIM)[:, 3:6]
+            return np.r_[base, ((v[edges+1] - v[edges] - targets) / sigma[:, None]).ravel()]
+
+        # Adjacent nodes have opposite parity. Each residual depends on at
+        # most one node of each parity, so 30 perturbations cover any window.
+        pattern = graph._sparsity_pattern()
+        start = pattern.shape[0]
+        pattern.resize((start + 3 * len(edges), init_win.size))
+        for j, i in enumerate(edges):
+            for offset in (i, i+1):
+                c = offset * STATE_DIM + 3
+                pattern[start+3*j:start+3*j+3, c:c+3] = 1
+        rows, cols = pattern.nonzero()
+        width = 2 * STATE_DIM
+        x = init_win.ravel()
+        for _ in range(3):
+            r = residual(x)
+            diff = np.empty((width, len(r)))
+            for c in range(width):
+                trial = x.copy()
+                trial[c::width] += 1e-6
+                diff[c] = (residual(trial) - r) / 1e-6
+            jac = csr_matrix((diff[cols % width, rows], (rows, cols)), shape=pattern.shape)
+            step = spsolve(jac.T @ jac + 1e-5 * eye(x.size), -jac.T @ r)
+            if np.linalg.norm(step) < 1e-6:
+                break
+            for scale in (1., .5, .25, .125):
+                candidate = x + scale * step
+                if np.linalg.norm(residual(candidate)) < np.linalg.norm(r):
+                    x = candidate
+                    break
+            else:
+                break
+        solved_win = x.reshape(n_win, STATE_DIM)
         for idx, n in enumerate(self.nodes):
             n.state = solved_win[idx]
 
@@ -218,154 +262,16 @@ def simulate_closed_loop_drone(
     window_size: int = 16,
     output_dir: Path | None = None,
 ) -> dict[str, object]:
-    """Compare closed-loop drone flight stability: Raw GPS+IMU vs Real-Time FG v2."""
-    if gps_outages is None:
-        gps_outages = [[8.0, 13.0]]
-
-    rng = np.random.default_rng(seed)
-    imu_hz, gps_hz, kf_hz = 100.0, 2.0, 2.0
-    dt = 1.0 / imu_hz
-    n_steps = int(round(duration_s * imu_hz)) + 1
-    t = np.linspace(0.0, duration_s, n_steps)
-
-    if mode == "preset":
-        p_ref, v_ref, a_ref, _ = _preset_trajectory_3d(t, preset_name)
-    elif mode == "random_fourier":
-        p_ref, v_ref, a_ref, _ = _random_fourier_trajectory_3d(t, seed)
-    else:
-        p_ref, v_ref, a_ref, _ = _custom_equation_trajectory_3d(t, x_expr, y_expr, z_expr)
-
-    _, r_ref_all, omega_ref_all = _compute_attitude_and_omega(t, v_ref, a_ref)
-
-    # Pre-generate shared sensor noise, bias drift, wind disturbance, and GPS faults
-    acc_noise_std, gyro_noise_std = 0.08, 0.008
-    acc_bias_rw, gyro_bias_rw = 0.005, 0.0005
-    b_a = _simulate_bias_random_walk(rng, n_steps, dt, 0.15, acc_bias_rw)
-    b_g = _simulate_bias_random_walk(rng, n_steps, dt, 0.01, gyro_bias_rw)
-    acc_noise = rng.normal(0.0, acc_noise_std, size=(n_steps, 3))
-    gyro_noise = rng.normal(0.0, gyro_noise_std, size=(n_steps, 3))
-    wind_w = rng.normal(0.0, 0.35, size=(n_steps, 3))
-
-    gps_std = np.array([1.0, 1.0, 1.8])
-    gps_step = int(round(imu_hz / gps_hz))
-    kf_step = int(round(imu_hz / kf_hz))
-    lever_arm_b = np.array([0.25, -0.10, 0.15])
-
-    # Pre-generate GPS validity, noise, and outliers per step
-    gps_valid = np.zeros(n_steps, dtype=bool)
-    gps_noise_arr = rng.normal(0.0, gps_std, size=(n_steps, 3))
-    for k in range(0, n_steps, gps_step):
-        in_outage = any(float(s) <= t[k] <= float(e) for s, e in gps_outages)
-        if not in_outage:
-            gps_valid[k] = True
-            if rng.random() < gps_outlier_prob:
-                gps_noise_arr[k] += rng.normal(0.0, 18.0, size=3)
-
-    kp, kd = 2.5, 2.2
-
-    def _run_flight(use_fg: bool) -> tuple[np.ndarray, list[float]]:
-        p_true = p_ref[0].copy()
-        v_true = v_ref[0].copy()
-        p_hist = np.zeros((n_steps, 3), dtype=float)
-        p_hist[0] = p_true
-
-        r0 = Rotation.from_matrix(r_ref_all[0]).as_rotvec()
-        est_state = np.concatenate([p_true, v_true, r0, np.zeros(6)])
-        fg = (
-            SlidingWindowFactorGraphV2(
-                est_state,
-                window_size=window_size,
-                acc_noise_std=acc_noise_std,
-                gyro_noise_std=gyro_noise_std,
-                acc_bias_rw=acc_bias_rw,
-                gyro_bias_rw=gyro_bias_rw,
-            )
-            if use_fg
-            else None
-        )
-
-        imu_acc_buf = np.zeros((n_steps, 3), dtype=float)
-        imu_gyro_buf = np.zeros((n_steps, 3), dtype=float)
-        last_kf = 0
-
-        for k in range(n_steps - 1):
-            # 1. Controller computes desired world acceleration from current estimate
-            a_cmd_w = a_ref[k] + kp * (p_ref[k] - est_state[0:3]) + kd * (v_ref[k] - est_state[3:6])
-            a_actual_w = a_cmd_w + wind_w[k]
-
-            # 2. Simulate IMU measurement on actual drone body
-            r_wb = r_ref_all[k]
-            f_b_true = r_wb.T @ (a_actual_w - GRAVITY_ENU)
-            imu_acc_buf[k] = f_b_true + b_a[k] + acc_noise[k]
-            imu_gyro_buf[k] = omega_ref_all[k] + b_g[k] + gyro_noise[k]
-
-            # 3. Step actual drone physics
-            p_true = p_true + v_true * dt + 0.5 * a_actual_w * (dt**2)
-            v_true = v_true + a_actual_w * dt
-            p_hist[k + 1] = p_true
-
-            # 4. Propagate estimator at 100 Hz
-            est_state = _propagate_imu_step(est_state, imu_acc_buf[k], imu_gyro_buf[k], dt)
-
-            # 5. GPS observation at k+1 (if available)
-            gps_meas = None
-            if gps_valid[k + 1]:
-                gps_meas = p_true + r_ref_all[k + 1] @ lever_arm_b + gps_noise_arr[k + 1]
-
-            if use_fg and fg is not None:
-                if (k + 1 - last_kf) >= kf_step or gps_meas is not None:
-                    est_state = fg.step_keyframe(
-                        t[last_kf : k + 2],
-                        imu_acc_buf[last_kf : k + 2],
-                        imu_gyro_buf[last_kf : k + 2],
-                        gps_xyz=gps_meas,
-                        gps_std=gps_std,
-                        lever_arm_b=lever_arm_b,
-                    )
-                    last_kf = k + 1
-            elif gps_meas is not None:
-                # Without Factor Graph: direct noisy GPS position reset (vulnerable to outliers & drift)
-                est_state[0:3] = gps_meas
-
-        return p_hist, (fg.solve_times_ms if fg is not None else [])
-
-    p_no_fg, _ = _run_flight(use_fg=False)
-    p_fg_v2, solve_ms = _run_flight(use_fg=True)
-
-    # Collect GPS measurements for visualization
-    gps_pts_list = []
-    for k in range(0, n_steps, gps_step):
-        if gps_valid[k]:
-            gps_pts_list.append(p_ref[k] + r_ref_all[k] @ lever_arm_b + gps_noise_arr[k])
-    p_gps = np.array(gps_pts_list, dtype=float) if gps_pts_list else np.zeros((0, 3))
-
-    rmse_no_fg = float(np.sqrt(np.mean(np.sum((p_no_fg - p_ref) ** 2, axis=1))))
-    max_no_fg = float(np.max(np.linalg.norm(p_no_fg - p_ref, axis=1)))
-    rmse_fg_v2 = float(np.sqrt(np.mean(np.sum((p_fg_v2 - p_ref) ** 2, axis=1))))
-    max_fg_v2 = float(np.max(np.linalg.norm(p_fg_v2 - p_ref, axis=1)))
-    mean_solve_ms = float(np.mean(solve_ms)) if solve_ms else 0.0
-
-    if output_dir is not None:
-        output_dir.mkdir(parents=True, exist_ok=True)
-        with (output_dir / "v2_closed_loop.csv").open("w", newline="", encoding="utf-8") as f:
-            writer = csv.writer(f)
-            writer.writerow(["t", "ref_x", "ref_y", "ref_z", "nofg_x", "nofg_y", "nofg_z", "fgv2_x", "fgv2_y", "fgv2_z"])
-            writer.writerows(np.column_stack([t, p_ref, p_no_fg, p_fg_v2]).tolist())
-
-    return {
-        "t": t,
-        "p_ref": p_ref,
-        "p_no_fg": p_no_fg,
-        "p_fg_v2": p_fg_v2,
-        "p_gps": p_gps,
-        "metrics": {
-            "tracking_rmse_no_fg_m": rmse_no_fg,
-            "tracking_max_no_fg_m": max_no_fg,
-            "tracking_rmse_fg_v2_m": rmse_fg_v2,
-            "tracking_max_fg_v2_m": max_fg_v2,
-            "mean_solve_time_ms": mean_solve_ms,
-        },
-    }
+    """Consume the same simulation as the web stream, keeping full precision."""
+    events = simulate_closed_loop_drone_stream(
+        mode, preset_name, x_expr, y_expr, z_expr, duration_s, seed,
+        gps_outages, gps_outlier_prob, window_size, output_dir=output_dir,
+    )
+    while True:
+        try:
+            next(events)
+        except StopIteration as done:
+            return done.value
 
 
 def simulate_closed_loop_drone_stream(
@@ -382,7 +288,7 @@ def simulate_closed_loop_drone_stream(
     emit_stride: int = 5,
     output_dir: Path | None = None,
 ):
-    """Generator that steps both No-FG and FG-v2 flights in lockstep and yields chunks."""
+    """Generator that steps both IMU-only and FG-v2 flights in lockstep and yields chunks."""
     if gps_outages is None:
         gps_outages = [[8.0, 13.0]]
 
@@ -448,6 +354,7 @@ def simulate_closed_loop_drone_stream(
     imu_acc_fg = np.zeros((n_steps, 3), dtype=float)
     imu_gyro_fg = np.zeros((n_steps, 3), dtype=float)
     last_kf = 0
+    command_dv = np.zeros(3)
 
     sq_err_no = 0.0
     sq_err_fg = 0.0
@@ -475,7 +382,7 @@ def simulate_closed_loop_drone_stream(
     for k in range(n_steps - 1):
         r_wb = r_ref_all[k]
 
-        # --- Step No-FG ---
+        # IMU-only feedback. Keep nofg keys for existing web and CSV consumers.
         a_cmd_no = a_ref[k] + kp * (p_ref[k] - est_no[0:3]) + kd * (v_ref[k] - est_no[3:6])
         a_act_no = a_cmd_no + wind_w[k]
         acc_m_no = r_wb.T @ (a_act_no - GRAVITY_ENU) + b_a[k] + acc_noise[k]
@@ -484,11 +391,10 @@ def simulate_closed_loop_drone_stream(
         v_true_no = v_true_no + a_act_no * dt
         p_hist_no[k + 1] = p_true_no
         est_no = _propagate_imu_step(est_no, acc_m_no, gyro_m_no, dt)
-        if gps_valid[k + 1]:
-            est_no[0:3] = p_true_no + r_ref_all[k + 1] @ lever_arm_b + gps_noise_arr[k + 1]
 
         # --- Step FG-v2 ---
         a_cmd_fg = a_ref[k] + kp * (p_ref[k] - est_fg[0:3]) + kd * (v_ref[k] - est_fg[3:6])
+        command_dv += a_cmd_fg * dt
         a_act_fg = a_cmd_fg + wind_w[k]
         imu_acc_fg[k] = r_wb.T @ (a_act_fg - GRAVITY_ENU) + b_a[k] + acc_noise[k]
         imu_gyro_fg[k] = omega_ref_all[k] + b_g[k] + gyro_noise[k]
@@ -510,7 +416,9 @@ def simulate_closed_loop_drone_stream(
                 gps_xyz=gps_meas_fg,
                 gps_std=gps_std,
                 lever_arm_b=lever_arm_b,
+                command_dv=command_dv,
             )
+            command_dv = np.zeros(3)
             last_kf = k + 1
 
         e_no = float(np.linalg.norm(p_true_no - p_ref[k + 1]))
@@ -550,18 +458,19 @@ def simulate_closed_loop_drone_stream(
                 },
             }
             buf_t, buf_ref, buf_no, buf_fg, buf_gps = [], [], [], [], []
-        elif (k + 1) % 1 == 0:
-            pass
 
+    gps = p_hist_fg[gps_valid] + r_ref_all[gps_valid] @ lever_arm_b + gps_noise_arr[gps_valid]
     if output_dir is not None:
         output_dir.mkdir(parents=True, exist_ok=True)
+        np.savetxt(output_dir / "v2_gps.csv", np.column_stack([t[gps_valid], gps]),
+                   delimiter=",", header="t,x,y,z", comments="")
         with (output_dir / "v2_closed_loop.csv").open("w", newline="", encoding="utf-8") as f:
             writer = csv.writer(f)
             writer.writerow(["t", "ref_x", "ref_y", "ref_z", "nofg_x", "nofg_y", "nofg_z", "fgv2_x", "fgv2_y", "fgv2_z"])
             writer.writerows(np.column_stack([t, p_ref, p_hist_no, p_hist_fg]).tolist())
 
     mean_solve_ms = float(np.mean(fg.solve_times_ms)) if fg.solve_times_ms else 0.0
-    yield {
+    final = {
         "type": "done",
         "metrics": {
             "t_now": float(duration_s),
@@ -573,6 +482,11 @@ def simulate_closed_loop_drone_stream(
             "mean_solve_time_ms": mean_solve_ms,
         },
     }
+
+
+    yield final
+    return dict(t=t, p_ref=p_ref, p_no_fg=p_hist_no, p_fg_v2=p_hist_fg,
+                p_gps=gps, metrics=final["metrics"])
 
 
 def main() -> None:
