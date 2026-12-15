@@ -83,9 +83,10 @@ Fill in the team’s actual commands here:
 # Generate advanced data
 .\.venv\Scripts\python.exe src/data_generator/advanced_generator.py --config configs/scenarios/full_challenge.yaml
 
-# Run the algorithm (baseline 2D / advanced v1 3D)
+# Run the algorithm (baseline 2D / advanced v1 3D / real-time v2)
 .\.venv\Scripts\python.exe src/algorithm/baseline_factor_graph.py data/baseline/baseline_preset --output artifacts/est_preset.csv --plot artifacts/baseline_preset.png
 .\.venv\Scripts\python.exe src/algorithm/advanced_factor_graph.py data/advanced/full_challenge --output artifacts/est_full_challenge.csv
+$env:PYTHONPATH="."; .\.venv\Scripts\python.exe src/algorithm/realtime_factor_graph_v2.py --mode preset --preset spiral_3d --duration 25
 
 # Run the evaluator (baseline 2D / advanced v1 3D)
 .\.venv\Scripts\python.exe src/evaluator/baseline_evaluator.py data/baseline/baseline_preset artifacts/est_preset.csv --table artifacts/eval_preset.md --report artifacts/eval_preset.json

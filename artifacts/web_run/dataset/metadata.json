@@ -1,0 +1,43 @@
+{
+  "version": "1.0",
+  "scenario_name": "web_run",
+  "mode": "preset",
+  "equation": "spiral_3d: r=25.0, w=0.2, vz=0.4",
+  "duration_s": 25.0,
+  "imu_hz": 100.0,
+  "gps_hz": 2.0,
+  "seed": 42,
+  "gravity_enu": [
+    0.0,
+    0.0,
+    -9.81
+  ],
+  "accel_noise_std": 0.08,
+  "gyro_noise_std": 0.008,
+  "accel_bias_init_std": 0.15,
+  "accel_bias_rw_std": 0.005,
+  "gyro_bias_init_std": 0.01,
+  "gyro_bias_rw_std": 0.0005,
+  "lever_arm_b": [
+    0.25,
+    -0.1,
+    0.15
+  ],
+  "gps_time_offset_s": 0.02,
+  "gps_noise_std": [
+    1.0,
+    1.0,
+    1.8
+  ],
+  "gps_outages": [
+    [
+      8,
+      13
+    ]
+  ],
+  "gps_outlier_prob": 0.06,
+  "gps_outlier_std": 18.0,
+  "n_imu": 2501,
+  "n_gps": 40,
+  "n_gps_outliers": 2
+}

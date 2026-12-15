@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Factor-Graph INS/GPS Fusion — Results</title>
+  <style>
+    body {
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      max-width: 1100px;
+      margin: 24px auto;
+      padding: 0 16px;
+      color: #1f2937;
+      background: #f9fafb;
+      line-height: 1.5;
+    }
+    h1, h2 { color: #111827; }
+    .card {
+      background: #ffffff;
+      border: 1px solid #e5e7eb;
+      border-radius: 10px;
+      padding: 18px 20px;
+      margin-bottom: 24px;
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 12px 0 16px;
+      font-size: 14px;
+    }
+    th, td {
+      border: 1px solid #e5e7eb;
+      padding: 8px 10px;
+      text-align: right;
+    }
+    th:first-child, td:first-child { text-align: left; }
+    th { background: #f3f4f6; font-weight: 600; }
+    tr.highlight td { background: #ecfdf5; font-weight: 600; }
+    img {
+      width: 100%;
+      height: auto;
+      border-radius: 6px;
+      border: 1px solid #e5e7eb;
+    }
+    .subtitle { color: #6b7280; margin-top: -8px; margin-bottom: 20px; }
+  </style>
+</head>
+<body>
+  <h1>5. Factor-Graph INS/GPS Fusion</h1>
+  <p class="subtitle">Tổng hợp kết quả Baseline (2D) và v1 Full Model (3D 6-DoF)</p>
+
+  <div class="card">
+    <h2>Baseline (2D) — Figure-8 Preset</h2>
+    <table>
+      <thead>
+        <tr>
+          <th>Method</th>
+          <th>Pos RMSE (m)</th>
+          <th>Pos Max Err (m)</th>
+          <th>Vel RMSE (m/s)</th>
+          <th>Heading RMSE (deg)</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr><td>IMU</td><td>1.358</td><td>2.931</td><td>0.117</td><td>0.388</td></tr>
+        <tr><td>Raw GPS</td><td>1.759</td><td>3.918</td><td>N/A</td><td>N/A</td></tr>
+        <tr class="highlight"><td>Factor Graph (Baseline)</td><td>0.562</td><td>0.957</td><td>0.056</td><td>0.364</td></tr>
+      </tbody>
+    </table>
+    <img src="baseline_preset.png" alt="Baseline 2D Figure-8" />
+  </div>
+
+  <div class="card">
+    <h2>v1 3D — 1. Nominal 3D (Spiral)</h2>
+    <table>
+      <thead>
+        <tr>
+          <th>Method</th>
+          <th>Pos RMSE (m)</th>
+          <th>Pos Max (m)</th>
+          <th>Vel RMSE (m/s)</th>
+          <th>Roll RMSE (deg)</th>
+          <th>Pitch RMSE (deg)</th>
+          <th>Yaw RMSE (deg)</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr><td>IMU</td><td>208.960</td><td>454.390</td><td>14.563</td><td>2.889</td><td>3.563</td><td>9.803</td></tr>
+        <tr><td>Raw GPS (3D)</td><td>2.438</td><td>5.628</td><td>N/A</td><td>N/A</td><td>N/A</td><td>N/A</td></tr>
+        <tr class="highlight"><td>Factor Graph (v1 3D)</td><td>0.672</td><td>1.712</td><td>0.310</td><td>0.780</td><td>1.550</td><td>10.089</td></tr>
+      </tbody>
+    </table>
+    <img src="advanced_nominal_3d.png" alt="v1 Nominal 3D" />
+  </div>
+
+  <div class="card">
+    <h2>v1 3D — 2. GPS Outage ([10–16]s &amp; [26–31]s)</h2>
+    <table>
+      <thead>
+        <tr>
+          <th>Method</th>
+          <th>Pos RMSE (m)</th>
+          <th>Pos Max (m)</th>
+          <th>Vel RMSE (m/s)</th>
+          <th>Roll RMSE (deg)</th>
+          <th>Pitch RMSE (deg)</th>
+          <th>Yaw RMSE (deg)</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr><td>IMU</td><td>71.295</td><td>174.029</td><td>6.374</td><td>2.290</td><td>1.643</td><td>10.788</td></tr>
+        <tr><td>Raw GPS (3D)</td><td>2.319</td><td>4.387</td><td>N/A</td><td>N/A</td><td>N/A</td><td>N/A</td></tr>
+        <tr class="highlight"><td>Factor Graph (v1 3D)</td><td>1.667</td><td>3.318</td><td>0.521</td><td>1.234</td><td>0.989</td><td>3.604</td></tr>
+      </tbody>
+    </table>
+    <img src="advanced_gps_outage.png" alt="v1 GPS Outage" />
+  </div>
+
+  <div class="card">
+    <h2>v1 3D — 3. GPS Outliers (Multipath)</h2>
+    <table>
+      <thead>
+        <tr>
+          <th>Method</th>
+          <th>Pos RMSE (m)</th>
+          <th>Pos Max (m)</th>
+          <th>Vel RMSE (m/s)</th>
+          <th>Roll RMSE (deg)</th>
+          <th>Pitch RMSE (deg)</th>
+          <th>Yaw RMSE (deg)</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr><td>IMU</td><td>636.895</td><td>1454.687</td><td>43.730</td><td>10.603</td><td>7.919</td><td>1.813</td></tr>
+        <tr><td>Raw GPS (3D)</td><td>10.478</td><td>44.232</td><td>N/A</td><td>N/A</td><td>N/A</td><td>N/A</td></tr>
+        <tr class="highlight"><td>Factor Graph (v1 3D)</td><td>1.186</td><td>2.461</td><td>0.458</td><td>0.643</td><td>0.859</td><td>1.031</td></tr>
+      </tbody>
+    </table>
+    <img src="advanced_gps_outliers.png" alt="v1 GPS Outliers" />
+  </div>
+
+  <div class="card">
+    <h2>v1 3D — 4. Full Challenge (Bias + Lever-arm + Sync + Outage + Outliers)</h2>
+    <table>
+      <thead>
+        <tr>
+          <th>Method</th>
+          <th>Pos RMSE (m)</th>
+          <th>Pos Max (m)</th>
+          <th>Vel RMSE (m/s)</th>
+          <th>Roll RMSE (deg)</th>
+          <th>Pitch RMSE (deg)</th>
+          <th>Yaw RMSE (deg)</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr><td>IMU</td><td>1052.718</td><td>2766.071</td><td>81.249</td><td>17.843</td><td>22.670</td><td>10.097</td></tr>
+        <tr><td>Raw GPS (3D)</td><td>8.273</td><td>55.119</td><td>N/A</td><td>N/A</td><td>N/A</td><td>N/A</td></tr>
+        <tr class="highlight"><td>Factor Graph (v1 3D)</td><td>4.987</td><td>10.338</td><td>4.895</td><td>3.498</td><td>5.471</td><td>2.879</td></tr>
+      </tbody>
+    </table>
+    <img src="advanced_full_challenge.png" alt="v1 Full Challenge" />
+  </div>
+</body>
+</html>

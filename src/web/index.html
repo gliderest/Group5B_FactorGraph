@@ -1,0 +1,508 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Factor-Graph v1 Interactive Demo</title>
+  <script src="https://cdn.plot.ly/plotly-2.35.2.min.js"></script>
+  <style>
+    body {
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      max-width: 1200px;
+      margin: 20px auto;
+      padding: 0 16px;
+      background: #f9fafb;
+      color: #1f2937;
+    }
+    .card {
+      background: #fff;
+      border: 1px solid #e5e7eb;
+      border-radius: 10px;
+      padding: 16px 20px;
+      margin-bottom: 18px;
+      box-shadow: 0 1px 2px rgba(0,0,0,0.04);
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+      gap: 12px;
+      margin-bottom: 12px;
+    }
+    label { display: block; font-size: 13px; font-weight: 600; margin-bottom: 4px; color: #374151; }
+    input, select {
+      width: 100%;
+      box-sizing: border-box;
+      padding: 8px 10px;
+      border: 1px solid #d1d5db;
+      border-radius: 6px;
+      font-size: 14px;
+    }
+    button {
+      background: #059669;
+      color: #fff;
+      border: none;
+      padding: 10px 20px;
+      border-radius: 6px;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    button:disabled { background: #9ca3af; cursor: wait; }
+    button.stop-btn { background: #dc2626; margin-left: 8px; }
+    button.stop-btn:disabled { background: #9ca3af; cursor: default; }
+    .badge-outage {
+      display: inline-block;
+      margin-left: 8px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 700;
+      background: #fee2e2;
+      color: #b91c1c;
+    }
+    .badge-gps-ok {
+      display: inline-block;
+      margin-left: 8px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+      background: #dcfce7;
+      color: #166534;
+    }
+    .plots {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 16px;
+    }
+    @media (max-width: 900px) { .plots { grid-template-columns: 1fr; } }
+    table { width: 100%; border-collapse: collapse; font-size: 14px; }
+    th, td { border: 1px solid #e5e7eb; padding: 8px 10px; text-align: right; }
+    th:first-child, td:first-child { text-align: left; }
+    th { background: #f3f4f6; }
+    tr.highlight td { background: #ecfdf5; font-weight: 600; }
+    #status { margin-left: 12px; font-size: 14px; color: #4b5563; }
+  </style>
+</head>
+<body>
+  <h1>Factor-Graph INS/GPS (v1 Offline &amp; v2 Real-Time Drone)</h1>
+
+  <div class="card">
+    <div class="grid">
+      <div>
+        <label for="version">Phiên bản thuật toán</label>
+        <select id="version" onchange="toggleVersionFields()">
+          <option value="v2">v2 Real-Time (Sliding Window + Drone Stabilization)</option>
+          <option value="v1">v1 Offline (Full 3D Batch)</option>
+        </select>
+      </div>
+      <div id="speed_box">
+        <label for="playback_speed">Tốc độ vẽ Real-Time (v2)</label>
+        <select id="playback_speed">
+          <option value="1">1x (Real-Time thực)</option>
+          <option value="2" selected>2x</option>
+          <option value="5">5x</option>
+          <option value="0">Tối đa (Max Speed)</option>
+        </select>
+      </div>
+      <div>
+        <label for="mode">Chế độ quỹ đạo</label>
+        <select id="mode" onchange="toggleModeFields()">
+          <option value="preset">Preset (3D)</option>
+          <option value="random_fourier">Random Fourier (Seed)</option>
+          <option value="custom_equation">Custom Equation x(t), y(t), z(t)</option>
+        </select>
+      </div>
+      <div id="preset_box">
+        <label for="preset_name">Preset</label>
+        <select id="preset_name">
+          <option value="spiral_3d">spiral_3d</option>
+          <option value="figure8_3d">figure8_3d</option>
+        </select>
+      </div>
+      <div>
+        <label for="seed">Seed</label>
+        <input id="seed" type="number" value="42" />
+      </div>
+      <div>
+        <label for="duration_s">Thời lượng (s)</label>
+        <input id="duration_s" type="number" value="25" min="10" max="60" step="5" />
+      </div>
+      <div>
+        <label for="outage">GPS Outage (start,end)</label>
+        <input id="outage" type="text" placeholder="vd: 8,13 (trống = không)" value="8,13" />
+      </div>
+      <div>
+        <label for="outlier_prob">Tỉ lệ GPS Outlier (0–0.2)</label>
+        <input id="outlier_prob" type="number" value="0.06" min="0" max="0.25" step="0.01" />
+      </div>
+    </div>
+
+    <div id="eq_box" class="grid" style="display:none;">
+      <div>
+        <label for="x_expr">x(t)</label>
+        <input id="x_expr" type="text" value="25*cos(0.2*t)" />
+      </div>
+      <div>
+        <label for="y_expr">y(t)</label>
+        <input id="y_expr" type="text" value="25*sin(0.2*t)" />
+      </div>
+      <div>
+        <label for="z_expr">z(t)</label>
+        <input id="z_expr" type="text" value="10 + 0.3*t + 2*sin(0.4*t)" />
+      </div>
+    </div>
+
+    <button id="runBtn" onclick="runFusion()">Chạy Real-Time v2</button>
+    <button id="stopBtn" class="stop-btn" onclick="stopStream()" style="display:none;" disabled>Dừng</button>
+    <span id="status"></span>
+    <span id="gpsBadge"></span>
+  </div>
+
+  <div class="card">
+    <h3>Bảng đánh giá (Evaluation)</h3>
+    <table id="evalTable">
+      <thead>
+        <tr>
+          <th>Method</th>
+          <th>Pos RMSE (m)</th>
+          <th>Pos Max (m)</th>
+          <th>Vel RMSE (m/s)</th>
+          <th>Roll RMSE (deg)</th>
+          <th>Pitch RMSE (deg)</th>
+          <th>Yaw RMSE (deg)</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr><td colspan="7" style="text-align:center;color:#6b7280;">Nhấn "Chạy Factor Graph v1" để xem kết quả</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="card plots">
+    <div id="plot3d" style="height:460px;"></div>
+    <div id="plot2d" style="height:460px;"></div>
+  </div>
+
+  <div class="card" style="font-size: 13.5px; line-height: 1.6; color: #374151;">
+    <h4 style="margin-top: 0; margin-bottom: 8px;">Giải thích ý nghĩa trực quan:</h4>
+    <ul style="margin: 0; padding-left: 20px;">
+      <li><b style="color:#111827;">Reference Path (Đen):</b> Quỹ đạo tham chiếu chuẩn cần bay theo.</li>
+      <li><b style="color:#2563eb;">GPS Measurements (Chấm xanh dương):</b> Vị trí đo được từ GPS (chứa nhiễu đo và các điểm ngoại lai Outlier bị nhảy xa ~18m).</li>
+      <li><b style="color:#dc2626;">Drone (No FG) (Đỏ nét đứt):</b> Drone chỉ dùng GPS thô + tích phân IMU không khử bias. Khi gặp Outlier, drone bị giật mạnh về phía điểm sai lệch; khi mất GPS (Outage), drone trôi dạt do sai số tích lũy từ bias IMU.</li>
+      <li><b style="color:#059669;">Drone + FG v2 (Xanh lá):</b> Drone kết hợp Factor Graph cửa sổ trượt (Sliding-Window Real-Time) ước lượng đồng thời vị trí, vận tốc, góc xoay và bias IMU, đồng thời dùng hàm trọng số Cauchy loại bỏ Outlier để giữ chuyến bay ổn định và bám sát quỹ đạo.</li>
+    </ul>
+  </div>
+
+  <script>
+    let activeAbortController = null;
+
+    function toggleModeFields() {
+      const mode = document.getElementById("mode").value;
+      document.getElementById("preset_box").style.display = mode === "preset" ? "block" : "none";
+      document.getElementById("eq_box").style.display = mode === "custom_equation" ? "grid" : "none";
+    }
+
+    function toggleVersionFields() {
+      const v = document.getElementById("version").value;
+      const isV2 = v === "v2";
+      document.getElementById("speed_box").style.display = isV2 ? "block" : "none";
+      document.getElementById("stopBtn").style.display = isV2 ? "inline-block" : "none";
+      document.getElementById("runBtn").textContent = isV2 ? "Chạy Real-Time v2" : "Chạy Factor Graph v1";
+    }
+
+    function fmt(v) {
+      return v === null || v === undefined ? "N/A" : Number(v).toFixed(3);
+    }
+
+    function stopStream() {
+      if (activeAbortController) {
+        activeAbortController.abort();
+        activeAbortController = null;
+      }
+    }
+
+    async function runFusion() {
+      const btn = document.getElementById("runBtn");
+      const stopBtn = document.getElementById("stopBtn");
+      const status = document.getElementById("status");
+      const gpsBadge = document.getElementById("gpsBadge");
+      const version = document.getElementById("version").value;
+
+      btn.disabled = true;
+      gpsBadge.innerHTML = "";
+
+      const outageText = document.getElementById("outage").value.trim();
+      const outages = [];
+      if (outageText) {
+        const parts = outageText.split(",").map(s => parseFloat(s.trim()));
+        if (parts.length === 2 && !isNaN(parts[0]) && !isNaN(parts[1])) {
+          outages.push([parts[0], parts[1]]);
+        }
+      }
+
+      const payload = {
+        version,
+        mode: document.getElementById("mode").value,
+        preset_name: document.getElementById("preset_name").value,
+        seed: parseInt(document.getElementById("seed").value, 10),
+        duration_s: parseFloat(document.getElementById("duration_s").value),
+        gps_outages: outages,
+        gps_outlier_prob: parseFloat(document.getElementById("outlier_prob").value),
+        x_expr: document.getElementById("x_expr").value,
+        y_expr: document.getElementById("y_expr").value,
+        z_expr: document.getElementById("z_expr").value,
+        playback_speed: parseFloat(document.getElementById("playback_speed").value),
+      };
+
+      if (version === "v2") {
+        await runV2Stream(payload, btn, stopBtn, status, gpsBadge);
+        return;
+      }
+
+      status.textContent = "Đang sinh dữ liệu & giải Factor Graph v1...";
+      try {
+        const res = await fetch("/api/run", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "Run failed");
+
+        renderTable(data.metrics);
+        renderPlots(data);
+        status.textContent = `Hoàn tất (${data.elapsed_s.toFixed(1)}s)`;
+      } catch (err) {
+        status.textContent = "Lỗi: " + err.message;
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    function initV2LivePlots() {
+      Plotly.newPlot("plot3d", [
+        { type: "scatter3d", mode: "lines", name: "Reference Path", x: [], y: [], z: [], line: { color: "black", width: 4 } },
+        { type: "scatter3d", mode: "lines", name: "Drone (No FG)", x: [], y: [], z: [], line: { color: "red", width: 3, dash: "dash" } },
+        { type: "scatter3d", mode: "lines", name: "Drone + FG v2 (Real-Time)", x: [], y: [], z: [], line: { color: "#059669", width: 4 } },
+        { type: "scatter3d", mode: "markers", name: "GPS Measurements", x: [], y: [], z: [], marker: { color: "#2563eb", size: 4, opacity: 0.65 } },
+        { type: "scatter3d", mode: "markers", name: "Pos (No FG)", x: [], y: [], z: [], marker: { color: "red", size: 7 }, showlegend: false },
+        { type: "scatter3d", mode: "markers", name: "Pos (FG v2)", x: [], y: [], z: [], marker: { color: "#059669", size: 8 }, showlegend: false },
+      ], {
+        title: "v2 Closed-Loop 3D Flight Path (Real-Time)",
+        uirevision: "v2-live",
+        margin: { l: 0, r: 0, b: 0, t: 36 },
+      });
+
+      Plotly.newPlot("plot2d", [
+        { type: "scatter", mode: "lines", name: "Reference Path", x: [], y: [], line: { color: "black", width: 2.5 } },
+        { type: "scatter", mode: "lines", name: "Drone (No FG)", x: [], y: [], line: { color: "red", width: 1.8, dash: "dash" } },
+        { type: "scatter", mode: "lines", name: "Drone + FG v2 (Real-Time)", x: [], y: [], line: { color: "#059669", width: 2.5 } },
+        { type: "scatter", mode: "markers", name: "GPS Measurements", x: [], y: [], marker: { color: "#2563eb", size: 6, opacity: 0.65 } },
+        { type: "scatter", mode: "markers", name: "Pos (No FG)", x: [], y: [], marker: { color: "red", size: 8, symbol: "circle" }, showlegend: false },
+        { type: "scatter", mode: "markers", name: "Pos (FG v2)", x: [], y: [], marker: { color: "#059669", size: 9, symbol: "circle" }, showlegend: false },
+      ], {
+        title: "v2 Closed-Loop XY Flight Path (Real-Time)",
+        uirevision: "v2-live",
+        xaxis: { title: "x [m]", scaleanchor: "y" },
+        yaxis: { title: "y [m]" },
+        margin: { l: 50, r: 20, b: 45, t: 36 },
+      });
+    }
+
+    async function runV2Stream(payload, btn, stopBtn, status, gpsBadge) {
+      initV2LivePlots();
+      activeAbortController = new AbortController();
+      stopBtn.style.display = "inline-block";
+      stopBtn.disabled = false;
+      status.textContent = "Đang khởi động mô phỏng real-time v2...";
+
+      try {
+        const res = await fetch("/api/run_v2_stream", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+          signal: activeAbortController.signal,
+        });
+        if (!res.ok) {
+          const errData = await res.json().catch(() => ({}));
+          throw new Error(errData.error || "Stream failed");
+        }
+
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder("utf-8");
+        let buffer = "";
+
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const lines = buffer.split("\n");
+          buffer = lines.pop();
+
+          for (const line of lines) {
+            if (!line.trim()) continue;
+            const ev = JSON.parse(line);
+            if (ev.type === "error") {
+              throw new Error(ev.error || "Stream error");
+            } else if (ev.type === "chunk") {
+              Plotly.extendTraces("plot3d", {
+                x: [ev.ref.x, ev.nofg.x, ev.fgv2.x],
+                y: [ev.ref.y, ev.nofg.y, ev.fgv2.y],
+                z: [ev.ref.z, ev.nofg.z, ev.fgv2.z],
+              }, [0, 1, 2]);
+
+              Plotly.extendTraces("plot2d", {
+                x: [ev.ref.x, ev.nofg.x, ev.fgv2.x],
+                y: [ev.ref.y, ev.nofg.y, ev.fgv2.y],
+              }, [0, 1, 2]);
+
+              if (ev.gps && ev.gps.x && ev.gps.x.length > 0) {
+                Plotly.extendTraces("plot3d", {
+                  x: [ev.gps.x],
+                  y: [ev.gps.y],
+                  z: [ev.gps.z],
+                }, [3]);
+
+                Plotly.extendTraces("plot2d", {
+                  x: [ev.gps.x],
+                  y: [ev.gps.y],
+                }, [3]);
+              }
+
+              const nIdx = ev.nofg.x.length - 1;
+              const fIdx = ev.fgv2.x.length - 1;
+              if (nIdx >= 0 && fIdx >= 0) {
+                Plotly.restyle("plot3d", {
+                  x: [[ev.nofg.x[nIdx]], [ev.fgv2.x[fIdx]]],
+                  y: [[ev.nofg.y[nIdx]], [ev.fgv2.y[fIdx]]],
+                  z: [[ev.nofg.z[nIdx]], [ev.fgv2.z[fIdx]]],
+                }, [4, 5]);
+                Plotly.restyle("plot2d", {
+                  x: [[ev.nofg.x[nIdx]], [ev.fgv2.x[fIdx]]],
+                  y: [[ev.nofg.y[nIdx]], [ev.fgv2.y[fIdx]]],
+                }, [4, 5]);
+              }
+
+              renderV2Table(ev.metrics);
+              status.textContent = `Đang bay: t = ${ev.metrics.t_now.toFixed(1)}s / ${ev.metrics.duration_s.toFixed(1)}s`;
+              gpsBadge.innerHTML = ev.in_outage
+                ? '<span class="badge-outage">GPS OUTAGE</span>'
+                : '<span class="badge-gps-ok">GPS OK</span>';
+            } else if (ev.type === "done") {
+              renderV2Table(ev.metrics);
+              status.textContent = `Hoàn tất real-time v2 (${ev.elapsed_s.toFixed(1)}s)`;
+              gpsBadge.innerHTML = "";
+            }
+          }
+        }
+      } catch (err) {
+        if (err.name === "AbortError") {
+          status.textContent = "Đã dừng mô phỏng.";
+          gpsBadge.innerHTML = "";
+        } else {
+          status.textContent = "Lỗi: " + err.message;
+        }
+      } finally {
+        activeAbortController = null;
+        btn.disabled = false;
+        stopBtn.disabled = true;
+      }
+    }
+
+    toggleVersionFields();
+
+    function renderV2Table(m) {
+      const tbody = document.querySelector("#evalTable tbody");
+      tbody.innerHTML = `
+        <tr>
+          <td>Drone (No FG / Raw GPS+IMU)</td>
+          <td>${fmt(m.tracking_rmse_no_fg_m)}</td>
+          <td>${fmt(m.tracking_max_no_fg_m)}</td>
+          <td>N/A</td><td>N/A</td><td>N/A</td><td>N/A</td>
+        </tr>
+        <tr class="highlight">
+          <td>Drone + Real-Time FG v2 (${fmt(m.mean_solve_time_ms)} ms/step)</td>
+          <td>${fmt(m.tracking_rmse_fg_v2_m)}</td>
+          <td>${fmt(m.tracking_max_fg_v2_m)}</td>
+          <td>N/A</td><td>N/A</td><td>N/A</td><td>N/A</td>
+        </tr>
+      `;
+    }
+
+    function renderV2Plots(data) {
+      const ref = data.ref_xyz;
+      const nofg = data.nofg_xyz;
+      const fgv2 = data.fgv2_xyz;
+      const gps = data.gps_xyz || { x: [], y: [], z: [] };
+
+      Plotly.newPlot("plot3d", [
+        { type: "scatter3d", mode: "lines", name: "Reference Path", x: ref.x, y: ref.y, z: ref.z, line: { color: "black", width: 4 } },
+        { type: "scatter3d", mode: "lines", name: "Drone (No FG)", x: nofg.x, y: nofg.y, z: nofg.z, line: { color: "red", width: 3, dash: "dash" } },
+        { type: "scatter3d", mode: "lines", name: "Drone + FG v2 (Real-Time)", x: fgv2.x, y: fgv2.y, z: fgv2.z, line: { color: "#059669", width: 4 } },
+        { type: "scatter3d", mode: "markers", name: "GPS Measurements", x: gps.x, y: gps.y, z: gps.z, marker: { color: "#2563eb", size: 4, opacity: 0.65 } },
+      ], { title: "v2 Closed-Loop 3D Flight Path", margin: { l: 0, r: 0, b: 0, t: 36 } });
+
+      Plotly.newPlot("plot2d", [
+        { type: "scatter", mode: "lines", name: "Reference Path", x: ref.x, y: ref.y, line: { color: "black", width: 2.5 } },
+        { type: "scatter", mode: "lines", name: "Drone (No FG)", x: nofg.x, y: nofg.y, line: { color: "red", width: 1.8, dash: "dash" } },
+        { type: "scatter", mode: "lines", name: "Drone + FG v2 (Real-Time)", x: fgv2.x, y: fgv2.y, line: { color: "#059669", width: 2.5 } },
+        { type: "scatter", mode: "markers", name: "GPS Measurements", x: gps.x, y: gps.y, marker: { color: "#2563eb", size: 6, opacity: 0.65 } },
+      ], {
+        title: "v2 Closed-Loop XY Flight Path",
+        xaxis: { title: "x [m]", scaleanchor: "y" },
+        yaxis: { title: "y [m]" },
+        margin: { l: 50, r: 20, b: 45, t: 36 },
+      });
+    }
+
+    function renderTable(metrics) {
+      const tbody = document.querySelector("#evalTable tbody");
+      tbody.innerHTML = "";
+      for (const [name, m] of Object.entries(metrics)) {
+        const tr = document.createElement("tr");
+        if (name.includes("Factor Graph")) tr.className = "highlight";
+        const label = name.startsWith("IMU") ? "IMU" : name;
+        tr.innerHTML = `
+          <td>${label}</td>
+          <td>${fmt(m.pos_rmse_m)}</td>
+          <td>${fmt(m.pos_max_err_m)}</td>
+          <td>${fmt(m.vel_rmse_mps)}</td>
+          <td>${fmt(m.roll_rmse_deg)}</td>
+          <td>${fmt(m.pitch_rmse_deg)}</td>
+          <td>${fmt(m.yaw_rmse_deg)}</td>
+        `;
+        tbody.appendChild(tr);
+      }
+    }
+
+    function renderPlots(data) {
+      const gt = data.gt_xyz;
+      const imu = data.dr_xyz;
+      const gps = data.gps_xyz;
+      const est = data.est_xyz;
+
+      const traces3d = [
+        { type: "scatter3d", mode: "lines", name: "True", x: gt.x, y: gt.y, z: gt.z, line: { color: "black", width: 4 } },
+        { type: "scatter3d", mode: "lines", name: "IMU", x: imu.x, y: imu.y, z: imu.z, line: { color: "red", width: 3, dash: "dash" } },
+        { type: "scatter3d", mode: "markers", name: "GPS", x: gps.x, y: gps.y, z: gps.z, marker: { color: "#2563eb", size: 4, opacity: 0.7 } },
+        { type: "scatter3d", mode: "lines", name: "Factor Graph (v1 3D)", x: est.x, y: est.y, z: est.z, line: { color: "#059669", width: 4 } },
+      ];
+      Plotly.newPlot("plot3d", traces3d, { title: "3D Trajectory", margin: { l: 0, r: 0, b: 0, t: 36 } });
+
+      const traces2d = [
+        { type: "scatter", mode: "lines", name: "True", x: gt.x, y: gt.y, line: { color: "black", width: 2.5 } },
+        { type: "scatter", mode: "lines", name: "IMU", x: imu.x, y: imu.y, line: { color: "red", width: 1.8, dash: "dash" } },
+        { type: "scatter", mode: "markers", name: "GPS", x: gps.x, y: gps.y, marker: { color: "#2563eb", size: 6, opacity: 0.7 } },
+        { type: "scatter", mode: "lines", name: "Factor Graph (v1 3D)", x: est.x, y: est.y, line: { color: "#059669", width: 2.5 } },
+      ];
+      Plotly.newPlot("plot2d", traces2d, {
+        title: "Top-down XY Projection",
+        xaxis: { title: "x [m]", scaleanchor: "y" },
+        yaxis: { title: "y [m]" },
+        margin: { l: 50, r: 20, b: 45, t: 36 },
+      });
+    }
+  </script>
+</body>
+</html>

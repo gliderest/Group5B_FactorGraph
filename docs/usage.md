@@ -68,3 +68,13 @@ $env:PYTHONPATH="."
 .\.venv\Scripts\python.exe src/algorithm/advanced_factor_graph.py data/advanced/full_challenge --output artifacts/est_full_challenge.csv
 .\.venv\Scripts\python.exe src/evaluator/advanced_evaluator.py data/advanced/full_challenge artifacts/est_full_challenge.csv --table artifacts/eval_full_challenge.md
 ```
+
+### Real-Time v2 Closed-Loop Drone Stabilization & Web UI
+
+Run the v2 sliding-window Factor Graph simulation or launch the interactive web UI (`http://127.0.0.1:8000`) supporting both v1 and v2:
+
+```powershell
+$env:PYTHONPATH="."
+.\.venv\Scripts\python.exe src/algorithm/realtime_factor_graph_v2.py --mode preset --preset spiral_3d --duration 25
+.\.venv\Scripts\python.exe src/web/app.py
+```
