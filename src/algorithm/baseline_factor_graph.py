@@ -1,10 +1,20 @@
-"""Basic 2D Factor-Graph INS/GPS fusion baseline (Sparse NLLS via SciPy)."""
+"""Basic 2D Factor-Graph INS/GPS fusion baseline (Sparse NLLS via SciPy).
+
+One state per IMU sample, x_k = [px, py, vx, vy, theta], and three kinds of factors:
+
+- prior factor on the first state,
+- IMU factor between consecutive states (planar strapdown motion model),
+- GPS factor on the position of the state closest in time to each GPS fix.
+
+Every factor contributes a whitened residual (error divided by its standard deviation).
+The trajectory estimate minimises the sum of squared residuals over all states at once.
+"""
 
 from __future__ import annotations
 
 import argparse
-import csv
 import json
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -13,13 +23,17 @@ import numpy as np
 from scipy.optimize import least_squares
 from scipy.sparse import lil_matrix
 
+if __package__ in (None, ""):  # run as `python src/algorithm/baseline_factor_graph.py`
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-STATE_DIM = 5  # [px, py, vx, vy, theta]
+from src.common.dataset_io import nearest_index, read_metadata, read_table, write_table
+from src.common.ins2d import STATE_DIM, THETA, imu_dead_reckoning, predict_next_state
+from src.common.rotations import wrap_angle
 
+GPS_DIM = 2  # a GPS fix observes [px, py]
 
-def _wrap_angle(angle: float | np.ndarray) -> float | np.ndarray:
-    """Wrap angle(s) to [-pi, pi]."""
-    return (angle + np.pi) % (2.0 * np.pi) - np.pi
+# Standard deviation of the prior on the first state [m, m, m/s, m/s, rad].
+PRIOR_STD = np.array([0.5, 0.5, 0.2, 0.2, 0.05])
 
 
 @dataclass
@@ -68,46 +82,32 @@ class BasicFactorGraph:
         self.gps.append(GpsFactor(idx=idx, gps_xy=gps_xy, inv_std=1.0 / std))
 
     def _residual(self, flat_states: np.ndarray) -> np.ndarray:
+        """Stack the whitened residuals of all factors (priors, then IMU, then GPS)."""
         X = flat_states.reshape(self.n_states, STATE_DIM)
         res_parts: list[np.ndarray] = []
 
         for f in self.priors:
-            diff = X[f.idx] - f.target
-            diff[4] = _wrap_angle(diff[4])
-            res_parts.append(diff * f.inv_std)
+            err = X[f.idx] - f.target
+            err[THETA] = wrap_angle(err[THETA])
+            res_parts.append(err * f.inv_std)
 
         for f in self.imus:
-            xk = X[f.k]
-            xk1 = X[f.k + 1]
-            c, s = np.cos(xk[4]), np.sin(xk[4])
-            ax_w = c * f.acc_b[0] - s * f.acc_b[1]
-            ay_w = s * f.acc_b[0] + c * f.acc_b[1]
-
-            pred_px = xk[0] + xk[2] * f.dt + 0.5 * ax_w * (f.dt**2)
-            pred_py = xk[1] + xk[3] * f.dt + 0.5 * ay_w * (f.dt**2)
-            pred_vx = xk[2] + ax_w * f.dt
-            pred_vy = xk[3] + ay_w * f.dt
-            pred_th = xk[4] + f.omega * f.dt
-
-            err = np.array(
-                [
-                    xk1[0] - pred_px,
-                    xk1[1] - pred_py,
-                    xk1[2] - pred_vx,
-                    xk1[3] - pred_vy,
-                    _wrap_angle(xk1[4] - pred_th),
-                ]
-            )
+            err = X[f.k + 1] - predict_next_state(X[f.k], f.acc_b, f.omega, f.dt)
+            err[THETA] = wrap_angle(err[THETA])
             res_parts.append(err * f.inv_std)
 
         for f in self.gps:
-            err = X[f.idx, :2] - f.gps_xy
+            err = X[f.idx, :GPS_DIM] - f.gps_xy
             res_parts.append(err * f.inv_std)
 
         return np.concatenate(res_parts)
 
     def _sparsity_pattern(self) -> lil_matrix:
-        n_res = len(self.priors) * STATE_DIM + len(self.imus) * STATE_DIM + len(self.gps) * 2
+        """Mark which state entries each residual row depends on (rows ordered as in `_residual`).
+
+        SciPy uses this pattern to estimate the Jacobian with few function evaluations.
+        """
+        n_res = (len(self.priors) + len(self.imus)) * STATE_DIM + len(self.gps) * GPS_DIM
         n_vars = self.n_states * STATE_DIM
         S = lil_matrix((n_res, n_vars), dtype=int)
         row = 0
@@ -126,8 +126,8 @@ class BasicFactorGraph:
 
         for f in self.gps:
             c0 = f.idx * STATE_DIM
-            S[row : row + 2, c0 : c0 + 2] = 1
-            row += 2
+            S[row : row + GPS_DIM, c0 : c0 + GPS_DIM] = 1
+            row += GPS_DIM
 
         return S
 
@@ -142,56 +142,110 @@ class BasicFactorGraph:
             max_nfev=max_nfev,
         )
         est = result.x.reshape(self.n_states, STATE_DIM)
-        est[:, 4] = _wrap_angle(est[:, 4])
+        est[:, THETA] = wrap_angle(est[:, THETA])
         return est
 
 
-def imu_dead_reckoning(
-    t_imu: np.ndarray,
-    imu_acc: np.ndarray,
-    imu_gyro: np.ndarray,
-    init_state: np.ndarray,
-) -> np.ndarray:
-    """Simple open-loop IMU integration used as initial guess for the factor graph."""
-    n = len(t_imu)
-    states = np.zeros((n, STATE_DIM), dtype=float)
-    states[0] = init_state
-    for k in range(n - 1):
-        dt = float(t_imu[k + 1] - t_imu[k])
-        px, py, vx, vy, th = states[k]
-        c, s = np.cos(th), np.sin(th)
-        ax_w = c * imu_acc[k, 0] - s * imu_acc[k, 1]
-        ay_w = s * imu_acc[k, 0] + c * imu_acc[k, 1]
-        states[k + 1] = [
-            px + vx * dt + 0.5 * ax_w * (dt**2),
-            py + vy * dt + 0.5 * ay_w * (dt**2),
-            vx + ax_w * dt,
-            vy + ay_w * dt,
-            _wrap_angle(th + imu_gyro[k] * dt),
-        ]
-    return states
+@dataclass
+class BaselineDataset:
+    """Contents of a baseline dataset folder, split into named columns."""
+
+    meta: dict
+    t_imu: np.ndarray  # (N,) IMU timestamps [s]
+    imu_acc: np.ndarray  # (N, 2) body-frame acceleration [m/s^2]
+    imu_gyro: np.ndarray  # (N,) yaw rate [rad/s]
+    gps_idx: np.ndarray  # (M,) index of the IMU sample closest to each GPS fix
+    gps_pos: np.ndarray  # (M, 2) GPS positions [m]
+    true_pos: np.ndarray  # (N, 2)
+    true_vel: np.ndarray  # (N, 2)
+    true_theta: np.ndarray  # (N,)
 
 
-def _load_csv_dataset(dataset_dir: Path) -> tuple[dict, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+def load_baseline_dataset(dataset_dir: Path) -> BaselineDataset:
     """Load separated imu.csv, gps.csv, ground_truth.csv, and metadata.json."""
-    meta = json.loads((dataset_dir / "metadata.json").read_text(encoding="utf-8"))
-    imu_data = np.loadtxt(dataset_dir / "imu.csv", delimiter=",", skiprows=1)
-    gps_data = np.loadtxt(dataset_dir / "gps.csv", delimiter=",", skiprows=1)
-    gt_data = np.loadtxt(dataset_dir / "ground_truth.csv", delimiter=",", skiprows=1)
+    meta = read_metadata(dataset_dir)
+    imu = read_table(dataset_dir / "imu.csv")
+    gps = read_table(dataset_dir / "gps.csv")
+    gt = read_table(dataset_dir / "ground_truth.csv")
+    t_imu = imu[:, 0]
+    return BaselineDataset(
+        meta=meta,
+        t_imu=t_imu,
+        imu_acc=imu[:, 1:3],
+        imu_gyro=imu[:, 3],
+        gps_idx=nearest_index(t_imu, gps[:, 0]),
+        gps_pos=gps[:, 1:3],
+        true_pos=gt[:, 1:3],
+        true_vel=gt[:, 3:5],
+        true_theta=gt[:, 5],
+    )
 
-    t_imu = imu_data[:, 0]
-    imu_acc = imu_data[:, 1:3]
-    imu_gyro = imu_data[:, 3]
 
-    t_gps = gps_data[:, 0]
-    gps_pos = gps_data[:, 1:3]
-    # Match each GPS timestamp to the nearest IMU state index
-    gps_idx = np.argmin(np.abs(t_imu[:, None] - t_gps[None, :]), axis=0)
+def _imu_factor_std(acc_std: float, gyro_std: float, dt: float) -> np.ndarray:
+    """Noise of one integration step, with floors that keep the problem well conditioned."""
+    return np.array(
+        [
+            max(0.5 * acc_std * dt, 1e-2),
+            max(0.5 * acc_std * dt, 1e-2),
+            max(acc_std * dt, 1e-2),
+            max(acc_std * dt, 1e-2),
+            max(gyro_std * dt, 1e-3),
+        ]
+    )
 
-    true_pos = gt_data[:, 1:3]
-    true_vel = gt_data[:, 3:5]
-    true_theta = gt_data[:, 5]
-    return meta, t_imu, imu_acc, imu_gyro, gps_idx, gps_pos, true_pos, true_vel, true_theta
+
+def _build_graph(data: BaselineDataset, init_state: np.ndarray) -> BasicFactorGraph:
+    """Create the prior, one IMU factor per step, and one GPS factor per fix."""
+    n_states = len(data.t_imu)
+    acc_std = float(data.meta["accel_noise_std"])
+    gyro_std = float(data.meta["gyro_noise_std"])
+    gps_std = float(data.meta["gps_noise_std"])
+
+    graph = BasicFactorGraph(n_states)
+    graph.add_prior(0, init_state, std=PRIOR_STD)
+
+    for k in range(n_states - 1):
+        dt = float(data.t_imu[k + 1] - data.t_imu[k])
+        graph.add_imu_factor(
+            k, data.imu_acc[k], float(data.imu_gyro[k]), dt, _imu_factor_std(acc_std, gyro_std, dt)
+        )
+
+    for idx, xy in zip(data.gps_idx, data.gps_pos):
+        graph.add_gps_factor(int(idx), xy, std=np.array([gps_std, gps_std]))
+
+    return graph
+
+
+def _position_rmse(estimated_xy: np.ndarray, true_xy: np.ndarray) -> float:
+    """Root-mean-square of the Euclidean position error [m]."""
+    return float(np.sqrt(np.mean(np.sum((estimated_xy - true_xy) ** 2, axis=1))))
+
+
+def _plot_result(
+    plot_path: Path,
+    data: BaselineDataset,
+    init_traj: np.ndarray,
+    est_states: np.ndarray,
+    fg_pos_rmse: float,
+) -> None:
+    """Plot ground truth, IMU dead reckoning, GPS fixes and the factor-graph estimate."""
+    plot_path.parent.mkdir(parents=True, exist_ok=True)
+    plt.figure(figsize=(8, 6))
+    plt.plot(data.true_pos[:, 0], data.true_pos[:, 1], "k-", linewidth=2, label="True")
+    plt.plot(init_traj[:, 0], init_traj[:, 1], "r--", alpha=0.6, label="IMU Dead Reckoning")
+    plt.scatter(data.gps_pos[:, 0], data.gps_pos[:, 1], s=18, c="tab:blue", alpha=0.7, label="GPS")
+    plt.plot(est_states[:, 0], est_states[:, 1], "g-", linewidth=2, label="Factor Graph (Baseline)")
+    plt.xlabel("x [m]")
+    plt.ylabel("y [m]")
+    plt.title(
+        f"Baseline Factor-Graph INS/GPS ({data.meta['mode']}) | FG RMSE = {fg_pos_rmse:.3f} m"
+    )
+    plt.legend()
+    plt.axis("equal")
+    plt.grid(True, alpha=0.3)
+    plt.tight_layout()
+    plt.savefig(plot_path, dpi=150)
+    plt.close()
 
 
 def run_baseline_fusion(
@@ -200,79 +254,36 @@ def run_baseline_fusion(
     output_csv: Path | None = None,
 ) -> dict[str, float]:
     """Load CSV dataset, build basic factor graph, solve, and compute RMSE."""
-    (
-        meta,
-        t_imu,
-        imu_acc,
-        imu_gyro,
-        gps_idx,
-        gps_pos,
-        true_pos,
-        true_vel,
-        true_theta,
-    ) = _load_csv_dataset(dataset_dir)
+    data = load_baseline_dataset(dataset_dir)
 
-    n_states = len(t_imu)
+    # Start from the true initial state; dead reckoning provides the initial guess.
     init_state = np.array(
-        [true_pos[0, 0], true_pos[0, 1], true_vel[0, 0], true_vel[0, 1], true_theta[0]],
+        [
+            data.true_pos[0, 0],
+            data.true_pos[0, 1],
+            data.true_vel[0, 0],
+            data.true_vel[0, 1],
+            data.true_theta[0],
+        ],
         dtype=float,
     )
-    init_traj = imu_dead_reckoning(t_imu, imu_acc, imu_gyro, init_state)
+    init_traj = imu_dead_reckoning(data.t_imu, data.imu_acc, data.imu_gyro, init_state)
 
-    graph = BasicFactorGraph(n_states)
-    graph.add_prior(0, init_state, std=np.array([0.5, 0.5, 0.2, 0.2, 0.05]))
-
-    acc_std = float(meta["accel_noise_std"])
-    gyro_std = float(meta["gyro_noise_std"])
-    gps_std = float(meta["gps_noise_std"])
-
-    for k in range(n_states - 1):
-        dt = float(t_imu[k + 1] - t_imu[k])
-        imu_std = np.array(
-            [
-                max(0.5 * acc_std * dt, 1e-2),
-                max(0.5 * acc_std * dt, 1e-2),
-                max(acc_std * dt, 1e-2),
-                max(acc_std * dt, 1e-2),
-                max(gyro_std * dt, 1e-3),
-            ]
-        )
-        graph.add_imu_factor(k, imu_acc[k], float(imu_gyro[k]), dt, imu_std)
-
-    for idx, xy in zip(gps_idx, gps_pos):
-        graph.add_gps_factor(int(idx), xy, std=np.array([gps_std, gps_std]))
-
-    est_states = graph.solve(init_traj)
+    est_states = _build_graph(data, init_state).solve(init_traj)
 
     if output_csv is not None:
-        output_csv.parent.mkdir(parents=True, exist_ok=True)
-        with output_csv.open("w", newline="", encoding="utf-8") as f:
-            writer = csv.writer(f)
-            writer.writerow(["t", "x", "y", "vx", "vy", "theta"])
-            writer.writerows(np.column_stack([t_imu, est_states]).tolist())
+        write_table(
+            output_csv,
+            ["t", "x", "y", "vx", "vy", "theta"],
+            np.column_stack([data.t_imu, est_states]),
+        )
 
-    fg_pos_rmse = float(np.sqrt(np.mean(np.sum((est_states[:, :2] - true_pos) ** 2, axis=1))))
-    imu_pos_rmse = float(np.sqrt(np.mean(np.sum((init_traj[:, :2] - true_pos) ** 2, axis=1))))
-    gps_pos_rmse = float(
-        np.sqrt(np.mean(np.sum((gps_pos - true_pos[gps_idx]) ** 2, axis=1)))
-    )
+    fg_pos_rmse = _position_rmse(est_states[:, :2], data.true_pos)
+    imu_pos_rmse = _position_rmse(init_traj[:, :2], data.true_pos)
+    gps_pos_rmse = _position_rmse(data.gps_pos, data.true_pos[data.gps_idx])
 
     if plot_path is not None:
-        plot_path.parent.mkdir(parents=True, exist_ok=True)
-        plt.figure(figsize=(8, 6))
-        plt.plot(true_pos[:, 0], true_pos[:, 1], "k-", linewidth=2, label="True")
-        plt.plot(init_traj[:, 0], init_traj[:, 1], "r--", alpha=0.6, label="IMU Dead Reckoning")
-        plt.scatter(gps_pos[:, 0], gps_pos[:, 1], s=18, c="tab:blue", alpha=0.7, label="GPS")
-        plt.plot(est_states[:, 0], est_states[:, 1], "g-", linewidth=2, label="Factor Graph (Baseline)")
-        plt.xlabel("x [m]")
-        plt.ylabel("y [m]")
-        plt.title(f"Baseline Factor-Graph INS/GPS ({meta['mode']}) | FG RMSE = {fg_pos_rmse:.3f} m")
-        plt.legend()
-        plt.axis("equal")
-        plt.grid(True, alpha=0.3)
-        plt.tight_layout()
-        plt.savefig(plot_path, dpi=150)
-        plt.close()
+        _plot_result(plot_path, data, init_traj, est_states, fg_pos_rmse)
 
     return {
         "imu_dr_rmse_m": imu_pos_rmse,

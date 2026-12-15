@@ -21,9 +21,11 @@ This repository stores all source code, data, documents, and evidence of the tea
 ├── configs/                      # Run configuration and interface version
 ├── docs/                         # Model, interface, and usage documentation
 ├── src/
+│   ├── common/                   # Shared helpers: rotations, INS models, dataset I/O, trajectories
 │   ├── data_generator/           # Baseline and advanced data generators
 │   ├── algorithm/                # Baseline and advanced algorithms
-│   └── evaluator/                # Metrics, evaluator, and validator
+│   ├── evaluator/                # Metrics, evaluator, and validator
+│   └── web/                      # Local interactive demo (v1 offline, v2 real-time)
 ├── data/
 │   ├── baseline/                 # Public baseline data
 │   ├── advanced/                 # Team-generated advanced data

@@ -3,37 +3,44 @@
 from __future__ import annotations
 
 import argparse
-import json
+import sys
 from pathlib import Path
 
 import numpy as np
-from scipy.spatial.transform import Rotation
 
-from src.algorithm.advanced_factor_graph import imu_dead_reckoning_3d
+if __package__ in (None, ""):  # run as `python src/evaluator/advanced_evaluator.py`
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
+from src.common.dataset_io import (
+    nearest_index,
+    read_metadata,
+    read_table,
+    validate_dataset_files,
+)
+from src.common.ins3d import POS, ROT, VEL, imu_dead_reckoning_3d, initial_state_from_ground_truth
+from src.common.rotations import rotvec_to_rpy, wrap_angle
+from src.evaluator.reporting import (
+    format_metrics_table,
+    position_only_metrics,
+    rmse,
+    save_report,
+)
 
-def _wrap_angle(angle: np.ndarray) -> np.ndarray:
-    """Wrap angle(s) to [-pi, pi]."""
-    return (angle + np.pi) % (2.0 * np.pi) - np.pi
+# (metric key, table column title)
+METRIC_COLUMNS = [
+    ("pos_rmse_m", "Pos RMSE (m)"),
+    ("pos_max_err_m", "Pos Max (m)"),
+    ("vel_rmse_mps", "Vel RMSE (m/s)"),
+    ("roll_rmse_deg", "Roll RMSE (deg)"),
+    ("pitch_rmse_deg", "Pitch RMSE (deg)"),
+    ("yaw_rmse_deg", "Yaw RMSE (deg)"),
+]
+METRIC_KEYS = [key for key, _ in METRIC_COLUMNS]
 
 
 def validate_advanced_dataset(dataset_dir: Path) -> None:
     """Check required v1 3D CSV files exist and contain finite values."""
-    for name in ["imu.csv", "gps.csv", "ground_truth.csv", "metadata.json"]:
-        path = dataset_dir / name
-        if not path.is_file():
-            raise FileNotFoundError(f"Missing required dataset file: {path}")
-
-    for csv_name, expected_cols in [
-        ("imu.csv", 7),
-        ("gps.csv", 4),
-        ("ground_truth.csv", 16),
-    ]:
-        arr = np.loadtxt(dataset_dir / csv_name, delimiter=",", skiprows=1)
-        if arr.ndim != 2 or arr.shape[1] != expected_cols or arr.shape[0] < 2:
-            raise ValueError(f"Invalid shape {arr.shape} in {csv_name}")
-        if not np.all(np.isfinite(arr)):
-            raise ValueError(f"Non-finite values detected in {csv_name}")
+    validate_dataset_files(dataset_dir, {"imu.csv": 7, "gps.csv": 4, "ground_truth.csv": 16})
 
 
 def _compute_3d_metrics(
@@ -42,33 +49,18 @@ def _compute_3d_metrics(
     rpy_est: np.ndarray,
     gt: np.ndarray,
 ) -> dict[str, float]:
+    """Errors against ground-truth rows ``t, x, y, z, vx, vy, vz, roll, pitch, yaw, ...``."""
     pos_err = np.linalg.norm(pos_est - gt[:, 1:4], axis=1)
     vel_err = np.linalg.norm(vel_est - gt[:, 4:7], axis=1)
-    rpy_err = np.degrees(_wrap_angle(rpy_est - gt[:, 7:10]))
+    rpy_err = np.degrees(wrap_angle(rpy_est - gt[:, 7:10]))
     return {
-        "pos_rmse_m": float(np.sqrt(np.mean(pos_err**2))),
+        "pos_rmse_m": rmse(pos_err),
         "pos_max_err_m": float(np.max(pos_err)),
-        "vel_rmse_mps": float(np.sqrt(np.mean(vel_err**2))),
-        "roll_rmse_deg": float(np.sqrt(np.mean(rpy_err[:, 0] ** 2))),
-        "pitch_rmse_deg": float(np.sqrt(np.mean(rpy_err[:, 1] ** 2))),
-        "yaw_rmse_deg": float(np.sqrt(np.mean(rpy_err[:, 2] ** 2))),
+        "vel_rmse_mps": rmse(vel_err),
+        "roll_rmse_deg": rmse(rpy_err[:, 0]),
+        "pitch_rmse_deg": rmse(rpy_err[:, 1]),
+        "yaw_rmse_deg": rmse(rpy_err[:, 2]),
     }
-
-
-def _format_table(rows: list[tuple[str, dict[str, float | None]]]) -> str:
-    lines = [
-        "| Method | Pos RMSE (m) | Pos Max (m) | Vel RMSE (m/s) | Roll RMSE (deg) | Pitch RMSE (deg) | Yaw RMSE (deg) |",
-        "|---|---:|---:|---:|---:|---:|---:|",
-    ]
-    for name, m in rows:
-        def fmt(k: str) -> str:
-            return f"{m[k]:.3f}" if m[k] is not None else "N/A"
-
-        lines.append(
-            f"| {name} | {fmt('pos_rmse_m')} | {fmt('pos_max_err_m')} | {fmt('vel_rmse_mps')} "
-            f"| {fmt('roll_rmse_deg')} | {fmt('pitch_rmse_deg')} | {fmt('yaw_rmse_deg')} |"
-        )
-    return "\n".join(lines)
 
 
 def evaluate_advanced(
@@ -77,61 +69,50 @@ def evaluate_advanced(
     table_path: Path | None = None,
     report_path: Path | None = None,
 ) -> tuple[dict[str, dict[str, float | None]], str]:
-    """Evaluate 3D IMU DR, Raw GPS, and Advanced Factor Graph in a comparison table."""
+    """Evaluate 3D IMU DR, Raw GPS, and Advanced Factor Graph in a comparison table.
+
+    Returns ``(results, table)``: the metrics per method and the Markdown table.
+    """
     validate_advanced_dataset(dataset_dir)
     if not estimated_csv.is_file():
         raise FileNotFoundError(f"Missing estimated trajectory file: {estimated_csv}")
 
-    meta = json.loads((dataset_dir / "metadata.json").read_text(encoding="utf-8"))
-    imu = np.loadtxt(dataset_dir / "imu.csv", delimiter=",", skiprows=1)
-    gps = np.loadtxt(dataset_dir / "gps.csv", delimiter=",", skiprows=1)
-    gt = np.loadtxt(dataset_dir / "ground_truth.csv", delimiter=",", skiprows=1)
-    est = np.loadtxt(estimated_csv, delimiter=",", skiprows=1)
+    meta = read_metadata(dataset_dir)
+    imu = read_table(dataset_dir / "imu.csv")
+    gps = read_table(dataset_dir / "gps.csv")
+    gt = read_table(dataset_dir / "ground_truth.csv")
+    est = read_table(estimated_csv)
 
     if est.ndim != 2 or est.shape[1] < 10 or est.shape[0] != gt.shape[0]:
         raise ValueError(f"Invalid estimated CSV shape {est.shape} vs gt {gt.shape}")
     if not np.all(np.isfinite(est)):
         raise ValueError(f"Non-finite values detected in {estimated_csv}")
 
-    r0 = Rotation.from_euler("ZYX", [gt[0, 9], gt[0, 8], gt[0, 7]], degrees=False).as_rotvec()
-    init_state = np.concatenate([gt[0, 1:4], gt[0, 4:7], r0, np.zeros(6)])
+    # Reference 1: open-loop IMU integration from the true initial state.
+    init_state = initial_state_from_ground_truth(gt[0])
     dr_full = imu_dead_reckoning_3d(imu[:, 0], imu[:, 1:4], imu[:, 4:7], init_state)
-    dr_rpy = Rotation.from_rotvec(dr_full[:, 6:9]).as_euler("ZYX", degrees=False)[:, [2, 1, 0]]
+    dr_rpy = rotvec_to_rpy(dr_full[:, ROT])
 
+    # Reference 2: raw GPS fixes (time stamps corrected), compared with the closest ground truth.
     time_offset_s = float(meta.get("gps_time_offset_s", 0.0))
-    gps_idx = np.argmin(np.abs(gt[:, 0][:, None] - (gps[:, 0] - time_offset_s)[None, :]), axis=0)
+    gps_idx = nearest_index(gt[:, 0], gps[:, 0] - time_offset_s)
     gps_err = np.linalg.norm(gps[:, 1:4] - gt[gps_idx, 1:4], axis=1)
 
-    imu_metrics: dict[str, float | None] = dict(
-        _compute_3d_metrics(dr_full[:, 0:3], dr_full[:, 3:6], dr_rpy, gt)
-    )
-    gps_metrics: dict[str, float | None] = {
-        "pos_rmse_m": float(np.sqrt(np.mean(gps_err**2))),
-        "pos_max_err_m": float(np.max(gps_err)),
-        "vel_rmse_mps": None,
-        "roll_rmse_deg": None,
-        "pitch_rmse_deg": None,
-        "yaw_rmse_deg": None,
-    }
-    fg_metrics: dict[str, float | None] = dict(
-        _compute_3d_metrics(est[:, 1:4], est[:, 4:7], est[:, 7:10], gt)
-    )
-
     rows = [
-        ("IMU Dead Reckoning (3D)", imu_metrics),
-        ("Raw GPS (3D)", gps_metrics),
-        ("Factor Graph (v1 3D)", fg_metrics),
+        (
+            "IMU Dead Reckoning (3D)",
+            dict(_compute_3d_metrics(dr_full[:, POS], dr_full[:, VEL], dr_rpy, gt)),
+        ),
+        ("Raw GPS (3D)", position_only_metrics(gps_err, METRIC_KEYS)),
+        (
+            "Factor Graph (v1 3D)",
+            dict(_compute_3d_metrics(est[:, 1:4], est[:, 4:7], est[:, 7:10], gt)),
+        ),
     ]
-    table_str = _format_table(rows)
+    table_str = format_metrics_table(METRIC_COLUMNS, rows)
     results = {name: m for name, m in rows}
 
-    if table_path is not None:
-        table_path.parent.mkdir(parents=True, exist_ok=True)
-        table_path.write_text(table_str + "\n", encoding="utf-8")
-    if report_path is not None:
-        report_path.parent.mkdir(parents=True, exist_ok=True)
-        report_path.write_text(json.dumps(results, indent=2), encoding="utf-8")
-
+    save_report(results, table_str, table_path, report_path)
     return results, table_str
 
 
