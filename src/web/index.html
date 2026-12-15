@@ -71,6 +71,47 @@
     th { background: #f3f4f6; }
     tr.highlight td { background: #ecfdf5; font-weight: 600; }
     #status { margin-left: 12px; font-size: 14px; color: #4b5563; }
+
+    /* Corner panel: latest position and velocity of the simulated drone (v2 only). */
+    .live-panel {
+      position: fixed;
+      right: 16px;
+      bottom: 16px;
+      width: 300px;
+      z-index: 20;
+      box-sizing: border-box;
+      padding: 10px 12px;
+      background: #fff;
+      border: 1px solid #e5e7eb;
+      border-radius: 10px;
+      box-shadow: 0 4px 14px rgba(0, 0, 0, 0.14);
+      font-size: 12.5px;
+    }
+    .live-head { display: flex; align-items: center; gap: 8px; }
+    .live-head b { flex: 1; font-size: 13px; }
+    .live-panel select { width: auto; padding: 2px 4px; font-size: 12px; }
+    .live-panel button {
+      background: none;
+      color: #6b7280;
+      padding: 0 6px;
+      font-size: 16px;
+      line-height: 1;
+    }
+    .live-time { margin: 6px 0 4px; color: #4b5563; font-variant-numeric: tabular-nums; }
+    .live-panel table { font-size: 12.5px; font-variant-numeric: tabular-nums; }
+    .live-panel th, .live-panel td { border: none; padding: 2px 6px; }
+    .live-panel th { background: none; color: #6b7280; font-weight: 600; }
+    .live-panel tr.live-speed td { border-top: 1px solid #e5e7eb; font-weight: 600; }
+    .live-log {
+      max-height: 92px;
+      overflow-y: auto;
+      margin-top: 8px;
+      border-top: 1px solid #e5e7eb;
+    }
+    .live-log table { font-size: 11px; }
+    .live-log th { position: sticky; top: 0; background: #fff; }
+    .live-log th, .live-log td { padding: 1px 4px; }
+    @media (max-width: 700px) { .live-panel { position: static; width: auto; margin-bottom: 18px; } }
   </style>
 </head>
 <body>
@@ -184,6 +225,39 @@
     </ul>
   </div>
 
+  <div id="livePanel" class="live-panel">
+    <div class="live-head">
+      <b>Vị trí &amp; vận tốc real-time</b>
+      <select id="liveSource" onchange="renderLivePanel()" title="Drone được hiển thị">
+        <option value="fgv2">FG v2</option>
+        <option value="nofg">IMU only</option>
+      </select>
+      <button id="liveToggle" onclick="toggleLivePanel()" title="Thu gọn / mở rộng">&minus;</button>
+    </div>
+    <div id="liveBody">
+      <div id="liveTime" class="live-time">t = &mdash;</div>
+      <table>
+        <thead>
+          <tr><th></th><th>Vị trí (m)</th><th>Vận tốc (m/s)</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>x</td><td id="livePosX">&mdash;</td><td id="liveVelX">&mdash;</td></tr>
+          <tr><td>y</td><td id="livePosY">&mdash;</td><td id="liveVelY">&mdash;</td></tr>
+          <tr><td>z</td><td id="livePosZ">&mdash;</td><td id="liveVelZ">&mdash;</td></tr>
+          <tr class="live-speed"><td>Tốc độ |v|</td><td></td><td id="liveSpeed">&mdash;</td></tr>
+        </tbody>
+      </table>
+      <div class="live-log">
+        <table>
+          <thead>
+            <tr><th>t (s)</th><th>x</th><th>y</th><th>z</th><th>vx</th><th>vy</th><th>vz</th></tr>
+          </thead>
+          <tbody id="liveLogBody"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
   <script>
     // ---------------------------------------------------------------------------
     // Small helpers and shared plot settings
@@ -227,6 +301,7 @@
       const isV2 = $("version").value === "v2";
       $("speed_box").style.display = isV2 ? "block" : "none";
       $("stopBtn").style.display = isV2 ? "inline-block" : "none";
+      $("livePanel").style.display = isV2 ? "block" : "none";
       $("runBtn").textContent = isV2 ? "Chạy Real-Time v2" : "Chạy Factor Graph v1";
     }
 
@@ -396,6 +471,7 @@
       const stopBtn = $("stopBtn");
 
       initV2LivePlots();
+      resetLivePanel();
       activeAbortController = new AbortController();
       stopBtn.style.display = "inline-block";
       stopBtn.disabled = false;
@@ -413,6 +489,7 @@
             throw new Error(ev.error || "Stream error");
           } else if (ev.type === "chunk") {
             drawV2Chunk(ev);
+            recordLiveState(ev.metrics.t_now, ev.state);
             renderV2Table(ev.metrics);
             status.textContent = `Đang bay: t = ${ev.metrics.t_now.toFixed(1)}s / ${ev.metrics.duration_s.toFixed(1)}s`;
             gpsBadge.innerHTML = ev.in_outage
@@ -476,6 +553,72 @@
           <td>N/A</td><td>N/A</td><td>N/A</td><td>N/A</td>
         </tr>
       `;
+    }
+
+    // ---------------------------------------------------------------------------
+    // v2: corner panel with the latest position and velocity, plus a short log
+    // ---------------------------------------------------------------------------
+    const LIVE_LOG_PERIOD_S = 0.5;  // simulated time between two log rows
+    const LIVE_LOG_MAX_ROWS = 200;
+    const NO_VALUE = "\u2014";
+
+    let liveLatest = null;  // { t, fgv2: { pos, vel }, nofg: { pos, vel } }
+    let liveLog = [];       // one sample per LIVE_LOG_PERIOD_S, oldest first
+
+    function fmt2(v) {
+      return Number(v).toFixed(2);
+    }
+
+    function resetLivePanel() {
+      liveLatest = null;
+      liveLog = [];
+      renderLivePanel();
+    }
+
+    function toggleLivePanel() {
+      const body = $("liveBody");
+      const collapsed = body.style.display !== "none";
+      body.style.display = collapsed ? "none" : "block";
+      $("liveToggle").textContent = collapsed ? "+" : "\u2212";
+    }
+
+    // Called for every stream chunk; `state` is missing when the server does not send it.
+    function recordLiveState(t, state) {
+      if (!state) return;
+      const previous = liveLog.length ? liveLog[liveLog.length - 1].t : 0;
+      const logPeriod = (time) => Math.floor(time / LIVE_LOG_PERIOD_S + 1e-9);
+      liveLatest = { t, ...state };
+      if (logPeriod(t) > logPeriod(previous)) {
+        liveLog.push(liveLatest);
+        if (liveLog.length > LIVE_LOG_MAX_ROWS) liveLog.shift();
+        renderLiveLog();
+      }
+      renderLiveReadout();
+    }
+
+    function renderLivePanel() {
+      renderLiveReadout();
+      renderLiveLog();
+    }
+
+    function renderLiveReadout() {
+      const drone = liveLatest ? liveLatest[$("liveSource").value] : null;
+      $("liveTime").textContent = drone ? `t = ${liveLatest.t.toFixed(2)} s` : `t = ${NO_VALUE}`;
+      ["X", "Y", "Z"].forEach((axis, i) => {
+        $("livePos" + axis).textContent = drone ? fmt2(drone.pos[i]) : NO_VALUE;
+        $("liveVel" + axis).textContent = drone ? fmt2(drone.vel[i]) : NO_VALUE;
+      });
+      $("liveSpeed").textContent = drone ? fmt2(Math.hypot(...drone.vel)) : NO_VALUE;
+    }
+
+    // Newest row first, so the latest update is visible without scrolling.
+    function renderLiveLog() {
+      const source = $("liveSource").value;
+      $("liveLogBody").innerHTML = liveLog.slice().reverse().map(sample => {
+        const drone = sample[source];
+        const cells = [...drone.pos, ...drone.vel].map(v => `<td>${fmt2(v)}</td>`).join("");
+        return `<tr><td>${sample.t.toFixed(1)}</td>${cells}</tr>`;
+      }).join("");
     }
 
     // Show the fields that match the initially selected version.

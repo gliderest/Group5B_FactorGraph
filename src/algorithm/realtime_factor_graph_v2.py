@@ -411,6 +411,11 @@ def pack_xyz(points) -> dict[str, list[float]]:
     }
 
 
+def _drone_state(drone: _Drone) -> dict[str, list[float]]:
+    """A drone's current true position [m] and velocity [m/s], rounded for display."""
+    return {"pos": drone.pos.round(3).tolist(), "vel": drone.vel.round(3).tolist()}
+
+
 class _ChunkBuffer:
     """Samples collected since the last streamed chunk."""
 
@@ -486,7 +491,8 @@ def simulate_closed_loop_drone_stream(
     """Generator that steps both IMU-only and FG-v2 flights in lockstep and yields chunks.
 
     Yields ``{"type": "chunk", ...}`` events every ``emit_stride`` IMU ticks (positions
-    rounded for plotting, running metrics), then one ``{"type": "done", ...}`` event, and
+    rounded for plotting, the latest position and velocity of both drones under ``state``,
+    running metrics), then one ``{"type": "done", ...}`` event, and
     finally returns the full-precision trajectories as the generator's return value.
     """
     if gps_outages is None:
@@ -587,6 +593,7 @@ def simulate_closed_loop_drone_stream(
                 "type": "chunk",
                 **buffer.flush(),
                 "in_outage": _in_outage(t[k + 1], gps_outages),
+                "state": {"nofg": _drone_state(imu_only), "fgv2": _drone_state(fused)},
                 "metrics": metrics(t[k + 1]),
             }
 

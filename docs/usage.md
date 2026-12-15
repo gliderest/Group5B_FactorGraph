@@ -78,3 +78,5 @@ $env:PYTHONPATH="."
 .\.venv\Scripts\python.exe src/algorithm/realtime_factor_graph_v2.py --mode preset --preset spiral_3d --duration 25
 .\.venv\Scripts\python.exe src/web/app.py
 ```
+
+In v2 mode the page shows a small panel in the bottom-right corner with the simulated drone's current position and velocity (FG v2 or IMU only), plus a log with one row every 0.5 s of simulated time. The values come from the `state` field of each stream chunk.
