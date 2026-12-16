@@ -18,7 +18,7 @@ import json
 import sys
 import time
 from collections import deque
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Callable, Iterator, NamedTuple
 
@@ -30,6 +30,7 @@ if __package__ in (None, ""):  # run as `python src/algorithm/realtime_factor_gr
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from src.algorithm.advanced_factor_graph import (
+    MIN_GPS_STD,
     AdvancedFactorGraph3D,
     GpsFactor3D,
     gps_whitened_error_norm,
@@ -67,6 +68,27 @@ GN_FD_STEP = 1e-6  # finite-difference step of the numeric Jacobian
 GN_DAMPING = 1e-5  # Levenberg-style damping added to J^T J
 GN_MIN_STEP_NORM = 1e-6  # stop iterating when the update is smaller than this
 GN_BACKTRACK_SCALES = (1.0, 0.5, 0.25, 0.125)
+# Smallest wind sigma the command factors accept, so a wind-free run keeps a finite weight.
+MIN_WIND_ACCEL_STD = 0.0035
+
+
+@dataclass(frozen=True)
+class NoiseSettings:
+    """Standard deviation of every simulated error source; 0 switches a source off.
+
+    The estimator weights its factors with the same values, so it is always tuned to the
+    sensors it is given.
+    """
+
+    accel_noise_std: float = ACC_NOISE_STD  # accelerometer white noise [m/s^2]
+    gyro_noise_std: float = GYRO_NOISE_STD  # gyroscope white noise [rad/s]
+    accel_bias_init_std: float = ACC_BIAS_INIT_STD  # accelerometer turn-on bias [m/s^2]
+    accel_bias_rw_std: float = ACC_BIAS_RW  # accelerometer bias random walk
+    gyro_bias_init_std: float = GYRO_BIAS_INIT_STD  # gyroscope turn-on bias [rad/s]
+    gyro_bias_rw_std: float = GYRO_BIAS_RW  # gyroscope bias random walk
+    wind_accel_std: float = WIND_ACCEL_STD  # wind-gust acceleration per IMU tick [m/s^2]
+    gps_noise_std: np.ndarray = field(default_factory=GPS_STD.copy)  # per-axis GPS noise [m]
+    gps_outlier_std: float = GPS_OUTLIER_STD  # extra error of an outlier fix [m]
 
 
 @dataclass
@@ -107,9 +129,12 @@ def _numeric_jacobian(
 
 
 def _gauss_newton(
-    residual: Callable[[np.ndarray], np.ndarray], x0: np.ndarray, pattern: lil_matrix
+    residual: Callable[[np.ndarray], np.ndarray],
+    x0: np.ndarray,
+    pattern: lil_matrix,
+    max_iterations: int = GN_MAX_ITERATIONS,
 ) -> np.ndarray:
-    """Minimise ``|residual(x)|^2`` with a few damped Gauss-Newton steps.
+    """Minimise ``|residual(x)|^2`` with at most ``max_iterations`` damped Gauss-Newton steps.
 
     Each iteration solves (J^T J + damping I) step = -J^T r and then tries the full step,
     halving it up to three times until the residual norm decreases. The loop stops early
@@ -117,7 +142,7 @@ def _gauss_newton(
     """
     rows, cols = pattern.nonzero()
     x = x0
-    for _ in range(GN_MAX_ITERATIONS):
+    for _ in range(max_iterations):
         r = residual(x)
         jac = _numeric_jacobian(residual, x, r, rows, cols)
         step = spsolve(jac.T @ jac + GN_DAMPING * eye(x.size), -jac.T @ r)
@@ -144,10 +169,20 @@ class SlidingWindowFactorGraphV2:
         gyro_noise_std: float = GYRO_NOISE_STD,
         acc_bias_rw: float = ACC_BIAS_RW,
         gyro_bias_rw: float = GYRO_BIAS_RW,
+        wind_accel_std: float = WIND_ACCEL_STD,
+        gps_gate_scale: float = GPS_GATE_SCALE,
+        max_iterations: int = GN_MAX_ITERATIONS,
     ) -> None:
         if window_size < 2:
             raise ValueError("window_size must be >= 2")
+        if gps_gate_scale <= 0:
+            raise ValueError("gps_gate_scale must be > 0")
+        if max_iterations < 1:
+            raise ValueError("max_iterations must be >= 1")
         self.window_size = window_size
+        self.wind_accel_std = max(wind_accel_std, MIN_WIND_ACCEL_STD)
+        self.gps_gate_scale = gps_gate_scale
+        self.max_iterations = max_iterations
         self.acc_noise_std = acc_noise_std
         self.gyro_noise_std = gyro_noise_std
         self.acc_bias_rw = acc_bias_rw
@@ -216,7 +251,9 @@ class SlidingWindowFactorGraphV2:
         graph = self._build_window_graph()
         residual, pattern = self._add_command_factors(graph)
         init_win = np.stack([n.state for n in self.nodes], axis=0)
-        solved_win = _gauss_newton(residual, init_win.ravel(), pattern).reshape(init_win.shape)
+        solved_win = _gauss_newton(
+            residual, init_win.ravel(), pattern, self.max_iterations
+        ).reshape(init_win.shape)
         for node, state in zip(self.nodes, solved_win):
             node.state = state
 
@@ -255,7 +292,7 @@ class SlidingWindowFactorGraphV2:
                         gps_xyz=n.gps_xyz,
                         lever_arm_b=n.lever_arm_b,
                         inv_std=n.gps_inv_std,
-                        weight=1.0 / (1.0 + (r_norm / GPS_GATE_SCALE) ** 4),
+                        weight=1.0 / (1.0 + (r_norm / self.gps_gate_scale) ** 4),
                     )
                 )
         return graph
@@ -272,12 +309,14 @@ class SlidingWindowFactorGraphV2:
             e = (v_{i+1} - v_i - command_dv_i) / sigma_i
 
         White gusts accumulate as sqrt(N) * dt in delta velocity, which for N = dt_ij * IMU_HZ
-        samples gives sigma_i = WIND_ACCEL_STD * sqrt(dt_ij / IMU_HZ).
+        samples gives sigma_i = wind_accel_std * sqrt(dt_ij / IMU_HZ).
         """
         cache = graph.build_cache()
         edges = np.array([i for i, dv in enumerate(self.commands) if dv is not None], dtype=int)
         targets = np.array([self.commands[i] for i in edges])
-        sigma = np.array([WIND_ACCEL_STD * np.sqrt(self.imus[i].dt_ij / IMU_HZ) for i in edges])
+        sigma = np.array(
+            [self.wind_accel_std * np.sqrt(self.imus[i].dt_ij / IMU_HZ) for i in edges]
+        )
 
         def residual(x: np.ndarray) -> np.ndarray:
             base = graph.residual(x, cache)
@@ -348,24 +387,29 @@ def _draw_disturbances(
     t: np.ndarray,
     gps_outages: list[list[float]],
     gps_outlier_prob: float,
+    noise: NoiseSettings,
 ) -> _Disturbances:
     """Draw every random quantity of a run. The order of the draws defines the run."""
     n_steps = len(t)
     dt = 1.0 / IMU_HZ
-    acc_bias = simulate_bias_random_walk(rng, n_steps, dt, ACC_BIAS_INIT_STD, ACC_BIAS_RW)
-    gyro_bias = simulate_bias_random_walk(rng, n_steps, dt, GYRO_BIAS_INIT_STD, GYRO_BIAS_RW)
-    acc_noise = rng.normal(0.0, ACC_NOISE_STD, size=(n_steps, 3))
-    gyro_noise = rng.normal(0.0, GYRO_NOISE_STD, size=(n_steps, 3))
-    wind = rng.normal(0.0, WIND_ACCEL_STD, size=(n_steps, 3))
+    acc_bias = simulate_bias_random_walk(
+        rng, n_steps, dt, noise.accel_bias_init_std, noise.accel_bias_rw_std
+    )
+    gyro_bias = simulate_bias_random_walk(
+        rng, n_steps, dt, noise.gyro_bias_init_std, noise.gyro_bias_rw_std
+    )
+    acc_noise = rng.normal(0.0, noise.accel_noise_std, size=(n_steps, 3))
+    gyro_noise = rng.normal(0.0, noise.gyro_noise_std, size=(n_steps, 3))
+    wind = rng.normal(0.0, noise.wind_accel_std, size=(n_steps, 3))
 
     gps_step = int(round(IMU_HZ / GPS_HZ))
     gps_valid = np.zeros(n_steps, dtype=bool)
-    gps_noise = rng.normal(0.0, GPS_STD, size=(n_steps, 3))
+    gps_noise = rng.normal(0.0, noise.gps_noise_std, size=(n_steps, 3))
     for k in range(0, n_steps, gps_step):
         if not _in_outage(t[k], gps_outages):
             gps_valid[k] = True
             if rng.random() < gps_outlier_prob:
-                gps_noise[k] += rng.normal(0.0, GPS_OUTLIER_STD, size=3)
+                gps_noise[k] += rng.normal(0.0, noise.gps_outlier_std, size=3)
     return _Disturbances(acc_bias, gyro_bias, acc_noise, gyro_noise, wind, gps_noise, gps_valid)
 
 
@@ -399,16 +443,22 @@ def _fly_one_tick(
     return a_cmd, acc_meas, gyro_meas
 
 
-def pack_xyz(points) -> dict[str, list[float]]:
-    """Split a sequence of 3D points into JSON-friendly x/y/z lists, rounded to millimetres."""
+def pack_xyz(points, decimals: int = 3) -> dict[str, list[float]]:
+    """Split 3D points into JSON-friendly x/y/z lists, rounded (to millimetres by default)."""
     if len(points) == 0:
         return {"x": [], "y": [], "z": []}
     a = np.asarray(points, dtype=float)
     return {
-        "x": a[:, 0].round(3).tolist(),
-        "y": a[:, 1].round(3).tolist(),
-        "z": a[:, 2].round(3).tolist(),
+        "x": a[:, 0].round(decimals).tolist(),
+        "y": a[:, 1].round(decimals).tolist(),
+        "z": a[:, 2].round(decimals).tolist(),
     }
+
+
+def pack_series(times, points, decimals: int = 3) -> dict[str, list[float]]:
+    """A sampled 3-axis signal as JSON-friendly ``t``/``x``/``y``/``z`` lists."""
+    t = np.asarray(times, dtype=float).round(3).tolist()
+    return {"t": t, **pack_xyz(points, decimals)}
 
 
 def _drone_state(drone: _Drone) -> dict[str, list[float]]:
@@ -428,6 +478,19 @@ class _ChunkBuffer:
         self.nofg: list[np.ndarray] = []
         self.fgv2: list[np.ndarray] = []
         self.gps: list[np.ndarray] = []
+        self.gps_t: list[float] = []
+        self.imu_t: list[float] = []
+        self.acc: list[np.ndarray] = []
+        self.gyro: list[np.ndarray] = []
+
+    def add_gps(self, time_s: float, fix: np.ndarray) -> None:
+        self.gps_t.append(round(float(time_s), 3))
+        self.gps.append(fix)
+
+    def add_imu(self, time_s: float, acc: np.ndarray, gyro: np.ndarray) -> None:
+        self.imu_t.append(float(time_s))
+        self.acc.append(acc)
+        self.gyro.append(gyro)
 
     def add_sample(self, time_s: float, ref: np.ndarray, nofg: np.ndarray, fgv2: np.ndarray) -> None:
         self.t.append(round(float(time_s), 3))
@@ -443,6 +506,12 @@ class _ChunkBuffer:
             "nofg": pack_xyz(self.nofg),
             "fgv2": pack_xyz(self.fgv2),
             "gps": pack_xyz(self.gps),
+            # Raw sensor waveforms: every IMU sample of the fused drone, and the GPS fix times.
+            "signals": {
+                "acc": pack_series(self.imu_t, self.acc),
+                "gyro": pack_series(self.imu_t, self.gyro, decimals=4),
+                "gps_t": self.gps_t,
+            },
         }
         self.clear()
         return packed
@@ -460,11 +529,17 @@ def simulate_closed_loop_drone(
     gps_outlier_prob: float = 0.06,
     window_size: int = 16,
     output_dir: Path | None = None,
+    noise: NoiseSettings | None = None,
+    keyframe_hz: float = KEYFRAME_HZ,
+    gps_gate_scale: float = GPS_GATE_SCALE,
+    gn_max_iterations: int = GN_MAX_ITERATIONS,
 ) -> dict[str, object]:
     """Consume the same simulation as the web stream, keeping full precision."""
     events = simulate_closed_loop_drone_stream(
         mode, preset_name, x_expr, y_expr, z_expr, duration_s, seed,
         gps_outages, gps_outlier_prob, window_size, output_dir=output_dir,
+        noise=noise, keyframe_hz=keyframe_hz, gps_gate_scale=gps_gate_scale,
+        gn_max_iterations=gn_max_iterations,
     )
     # Drain the generator; its return value travels in the StopIteration exception.
     while True:
@@ -487,16 +562,29 @@ def simulate_closed_loop_drone_stream(
     window_size: int = 16,
     emit_stride: int = 5,
     output_dir: Path | None = None,
+    noise: NoiseSettings | None = None,
+    keyframe_hz: float = KEYFRAME_HZ,
+    gps_gate_scale: float = GPS_GATE_SCALE,
+    gn_max_iterations: int = GN_MAX_ITERATIONS,
 ) -> Iterator[dict[str, object]]:
     """Generator that steps both IMU-only and FG-v2 flights in lockstep and yields chunks.
 
     Yields ``{"type": "chunk", ...}`` events every ``emit_stride`` IMU ticks (positions
     rounded for plotting, the latest position and velocity of both drones under ``state``,
-    running metrics), then one ``{"type": "done", ...}`` event, and
+    the fused drone's raw IMU samples and GPS fix times under ``signals``, running metrics),
+    then one ``{"type": "done", ...}`` event, and
     finally returns the full-precision trajectories as the generator's return value.
+
+    ``noise`` sets the simulated error sources (and the sigmas the estimator assumes);
+    ``window_size``, ``keyframe_hz``, ``gps_gate_scale`` and ``gn_max_iterations`` tune the
+    sliding-window factor graph.
     """
     if gps_outages is None:
         gps_outages = [[8.0, 13.0]]
+    if noise is None:
+        noise = NoiseSettings()
+    if keyframe_hz <= 0:
+        raise ValueError("keyframe_hz must be > 0")
 
     rng = np.random.default_rng(seed)
     dt = 1.0 / IMU_HZ
@@ -510,7 +598,7 @@ def simulate_closed_loop_drone_stream(
     )
     _, r_ref, omega_ref = compute_attitude_and_omega(t, v_ref, a_ref)
     ref = _Reference(p_ref, v_ref, a_ref, r_ref, omega_ref)
-    dist = _draw_disturbances(rng, t, gps_outages, gps_outlier_prob)
+    dist = _draw_disturbances(rng, t, gps_outages, gps_outlier_prob, noise)
 
     def gps_fix(k: int, true_pos: np.ndarray) -> np.ndarray:
         """GPS measurement at step k: antenna position plus noise."""
@@ -530,15 +618,19 @@ def simulate_closed_loop_drone_stream(
     estimator = SlidingWindowFactorGraphV2(
         fused.estimate,
         window_size=window_size,
-        acc_noise_std=ACC_NOISE_STD,
-        gyro_noise_std=GYRO_NOISE_STD,
-        acc_bias_rw=ACC_BIAS_RW,
-        gyro_bias_rw=GYRO_BIAS_RW,
+        acc_noise_std=noise.accel_noise_std,
+        gyro_noise_std=noise.gyro_noise_std,
+        acc_bias_rw=noise.accel_bias_rw_std,
+        gyro_bias_rw=noise.gyro_bias_rw_std,
+        wind_accel_std=noise.wind_accel_std,
+        gps_gate_scale=gps_gate_scale,
+        max_iterations=gn_max_iterations,
     )
+    gps_factor_std = np.maximum(noise.gps_noise_std, MIN_GPS_STD)
     # IMU samples of the fused drone, kept so each keyframe can preintegrate its segment.
     imu_acc_log = np.zeros((n_steps, 3), dtype=float)
     imu_gyro_log = np.zeros((n_steps, 3), dtype=float)
-    kf_step = int(round(IMU_HZ / KEYFRAME_HZ))
+    kf_step = max(1, int(round(IMU_HZ / keyframe_hz)))
     last_kf = 0
     command_dv = np.zeros(3)  # commanded velocity change since the last keyframe
     n_points = 1  # trajectory points included in the tracking statistics
@@ -558,18 +650,19 @@ def simulate_closed_loop_drone_stream(
     buffer = _ChunkBuffer()
     buffer.add_sample(t[0], ref.pos[0], imu_only.pos, fused.pos)
     if dist.gps_valid[0]:
-        buffer.gps.append(gps_fix(0, fused.pos))
+        buffer.add_gps(t[0], gps_fix(0, fused.pos))
 
     for k in range(n_steps - 1):
         _fly_one_tick(imu_only, k, ref, dist, dt)
 
         a_cmd, imu_acc_log[k], imu_gyro_log[k] = _fly_one_tick(fused, k, ref, dist, dt)
         command_dv += a_cmd * dt
+        buffer.add_imu(t[k], imu_acc_log[k], imu_gyro_log[k])
 
         gps_meas = None
         if dist.gps_valid[k + 1]:
             gps_meas = gps_fix(k + 1, fused.pos)
-            buffer.gps.append(gps_meas.copy())
+            buffer.add_gps(t[k + 1], gps_meas.copy())
 
         # New keyframe at the keyframe rate, and whenever a GPS fix arrives.
         if (k + 1 - last_kf) >= kf_step or gps_meas is not None:
@@ -578,7 +671,7 @@ def simulate_closed_loop_drone_stream(
                 imu_acc_log[last_kf : k + 2],
                 imu_gyro_log[last_kf : k + 2],
                 gps_xyz=gps_meas,
-                gps_std=GPS_STD,
+                gps_std=gps_factor_std,
                 lever_arm_b=LEVER_ARM_B,
                 command_dv=command_dv,
             )

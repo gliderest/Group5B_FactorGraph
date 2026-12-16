@@ -51,6 +51,8 @@ PRIOR_STD = np.repeat([0.3, 0.2, 0.05, 0.5, 0.05], 3)
 IRLS_ITERATIONS = 3  # solve, re-weight GPS factors, solve again, ...
 CAUCHY_SCALE = 3.0  # whitened GPS error (in sigmas) at which the weight drops to 1/2
 MEDIAN_WINDOW = 5  # GPS fixes used by the median filter that seeds the initial guess
+# Smallest GPS sigma the graph accepts, so a noise-free simulated GPS keeps a finite weight.
+MIN_GPS_STD = 0.01
 
 
 @dataclass
@@ -217,18 +219,25 @@ class AdvancedFactorGraph3D:
         return S
 
     # ------------------------------------------------------------------- solver
-    def solve(self, init_states: np.ndarray, max_nfev: int = 1500) -> np.ndarray:
+    def solve(
+        self,
+        init_states: np.ndarray,
+        max_nfev: int = 1500,
+        irls_iterations: int = IRLS_ITERATIONS,
+        cauchy_scale: float = CAUCHY_SCALE,
+    ) -> np.ndarray:
         """Solve sparse NLLS with IRLS Cauchy weighting on GPS factors for outlier rejection.
 
         Iteratively re-weighted least squares: after each solve, every GPS factor gets the
-        Cauchy weight w = 1 / (1 + (r / c)^2), where r is its whitened error norm, and the
-        problem is solved again starting from the previous solution.
+        Cauchy weight w = 1 / (1 + (r / c)^2), where r is its whitened error norm and c is
+        ``cauchy_scale``, and the problem is solved again starting from the previous
+        solution; ``irls_iterations`` solves are run in total.
         """
         x_curr = init_states.copy()
         sparsity = self.sparsity_pattern()
         cache = self.build_cache()
 
-        for irls_iter in range(IRLS_ITERATIONS):
+        for irls_iter in range(irls_iterations):
             result = least_squares(
                 lambda x: self.residual(x, cache),
                 x_curr.ravel(),
@@ -241,13 +250,13 @@ class AdvancedFactorGraph3D:
             )
             x_curr = result.x.reshape(self.n_keyframes, STATE_DIM)
 
-            is_last_iteration = irls_iter == IRLS_ITERATIONS - 1
+            is_last_iteration = irls_iter == irls_iterations - 1
             if not is_last_iteration:
                 for idx_g, g in enumerate(self.gps):
                     r_norm = gps_whitened_error_norm(
                         x_curr[g.kf_idx], g.gps_xyz, g.lever_arm_b, g.inv_std
                     )
-                    g.weight = float(1.0 / (1.0 + (r_norm / CAUCHY_SCALE) ** 2))
+                    g.weight = float(1.0 / (1.0 + (r_norm / cauchy_scale) ** 2))
                     cache["gps_weight"][idx_g] = g.weight
 
         return x_curr
@@ -399,8 +408,14 @@ def run_advanced_fusion(
     output_csv: Path | None = None,
     plot_path: Path | None = None,
     keyframe_hz: float = 5.0,
+    irls_iterations: int = IRLS_ITERATIONS,
+    cauchy_scale: float = CAUCHY_SCALE,
 ) -> dict[str, float]:
-    """Run v1 3D Factor-Graph INS/GPS fusion on an advanced CSV dataset."""
+    """Run v1 3D Factor-Graph INS/GPS fusion on an advanced CSV dataset.
+
+    The noise levels of the factors are read from the dataset's metadata. ``keyframe_hz``,
+    ``irls_iterations`` and ``cauchy_scale`` tune the graph and its robust GPS weighting.
+    """
     meta = read_metadata(dataset_dir)
     imu = read_table(dataset_dir / "imu.csv")
     gps = read_table(dataset_dir / "gps.csv")
@@ -452,7 +467,7 @@ def run_advanced_fusion(
         )
 
     lever_arm_b = np.asarray(meta.get("lever_arm_b", [0.0, 0.0, 0.0]), dtype=float)
-    gps_std = np.asarray(meta.get("gps_noise_std", [1.0, 1.0, 1.8]), dtype=float)
+    gps_std = np.maximum(np.asarray(meta.get("gps_noise_std", [1.0, 1.0, 1.8]), dtype=float), MIN_GPS_STD)
     for idx_k, xyz in zip(gps_imu_idx, gps_pos):
         graph.add_gps_factor(
             GpsFactor3D(
@@ -463,7 +478,7 @@ def run_advanced_fusion(
             )
         )
 
-    est_kf = graph.solve(init_kf)
+    est_kf = graph.solve(init_kf, irls_iterations=irls_iterations, cauchy_scale=cauchy_scale)
     est_full = _propagate_full_rate(t_imu, imu_acc, imu_gyro, kf_indices, est_kf)
 
     if output_csv is not None:

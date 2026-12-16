@@ -22,6 +22,8 @@ if __package__ in (None, ""):  # run as `python src/web/app.py`
 
 from src.algorithm.advanced_factor_graph import run_advanced_fusion
 from src.algorithm.realtime_factor_graph_v2 import (
+    NoiseSettings,
+    pack_series,
     pack_xyz,
     simulate_closed_loop_drone,
     simulate_closed_loop_drone_stream,
@@ -35,15 +37,57 @@ WEB_DIR = Path(__file__).resolve().parent
 WORK_DIR = Path("artifacts/web_run")
 PLOT_STRIDE = 5  # send every 5th trajectory point to the browser
 
+# Noise parameters of the settings form (standard deviations) and their default values,
+# which are the defaults of both simulators.
+NOISE_DEFAULTS = {
+    "accel_noise_std": 0.08,
+    "gyro_noise_std": 0.008,
+    "accel_bias_init_std": 0.15,
+    "accel_bias_rw_std": 0.005,
+    "gyro_bias_init_std": 0.01,
+    "gyro_bias_rw_std": 0.0005,
+    "gps_noise_std_xy": 1.0,
+    "gps_noise_std_z": 1.8,
+    "gps_outlier_std": 18.0,
+    "wind_accel_std": 0.35,  # v2 only
+}
+MAX_NOISE_STD = 1000.0
+
 
 def _xyz_dict(arr: np.ndarray, stride: int = 1) -> dict[str, list[float]]:
     """Pack every ``stride``-th row of an (N, 3) array as rounded x/y/z lists."""
     return pack_xyz(arr[::stride])
 
 
+def _number(
+    params: dict[str, Any], key: str, default: float, minimum: float, maximum: float
+) -> float:
+    """Read an optional numeric request parameter and check its range.
+
+    A missing or empty value (the page sends ``null`` for an empty field) means the default.
+    """
+    value = params.get(key)
+    if value is None:
+        return default
+    value = float(value)
+    if not minimum <= value <= maximum:  # also rejects NaN
+        allowed = f"between {minimum:g} and {maximum:g}" if np.isfinite(minimum) else f"at most {maximum:g}"
+        raise ValueError(f"{key} must be {allowed}, got {value:g}")
+    return value
+
+
+def _noise_parameters(params: dict[str, Any]) -> dict[str, float]:
+    """The noise settings of a request, by form field name."""
+    return {
+        key: _number(params, key, default, 0.0, MAX_NOISE_STD)
+        for key, default in NOISE_DEFAULTS.items()
+    }
+
+
 def execute_pipeline(params: dict[str, Any]) -> dict[str, Any]:
     """Generate 3D dataset, run Factor Graph v1, and return trajectories + metrics."""
     t0 = time.perf_counter()
+    noise = _noise_parameters(params)
     cfg = {
         "scenario_name": "web_run",
         "mode": params.get("mode", "preset"),
@@ -57,12 +101,25 @@ def execute_pipeline(params: dict[str, Any]) -> dict[str, Any]:
         "seed": int(params.get("seed", 42)),
         "gps_outages": params.get("gps_outages", []),
         "gps_outlier_prob": float(params.get("gps_outlier_prob", 0.0)),
-        "gps_outlier_std": 18.0,
+        "gps_outlier_std": noise["gps_outlier_std"],
+        "accel_noise_std": noise["accel_noise_std"],
+        "gyro_noise_std": noise["gyro_noise_std"],
+        "accel_bias_init_std": noise["accel_bias_init_std"],
+        "accel_bias_rw_std": noise["accel_bias_rw_std"],
+        "gyro_bias_init_std": noise["gyro_bias_init_std"],
+        "gyro_bias_rw_std": noise["gyro_bias_rw_std"],
+        "gps_noise_std": [noise["gps_noise_std_xy"], noise["gps_noise_std_xy"], noise["gps_noise_std_z"]],
     }
 
     dataset_dir = generate_advanced_dataset(cfg, output_dir=WORK_DIR / "dataset")
     est_csv = WORK_DIR / "est.csv"
-    run_advanced_fusion(dataset_dir, output_csv=est_csv, keyframe_hz=5.0)
+    run_advanced_fusion(
+        dataset_dir,
+        output_csv=est_csv,
+        keyframe_hz=_number(params, "keyframe_hz", 5.0, 1.0, 10.0),
+        irls_iterations=int(_number(params, "irls_iterations", 3, 1, 6)),
+        cauchy_scale=_number(params, "cauchy_scale", 3.0, 0.1, 100.0),
+    )
     metrics, _ = evaluate_advanced(dataset_dir, est_csv)
 
     imu = read_table(dataset_dir / "imu.csv")
@@ -81,6 +138,14 @@ def execute_pipeline(params: dict[str, Any]) -> dict[str, Any]:
         "dr_xyz": _xyz_dict(dr_xyz, stride=PLOT_STRIDE),
         "gps_xyz": _xyz_dict(gps[:, 1:4], stride=1),
         "est_xyz": _xyz_dict(est[:, 1:4], stride=PLOT_STRIDE),
+        # Waveforms for the signal plots: raw sensors at full rate, estimate decimated.
+        "signals": {
+            "acc": pack_series(imu[:, 0], imu[:, 1:4]),
+            "gyro": pack_series(imu[:, 0], imu[:, 4:7], decimals=4),
+            "gps": pack_series(gps[:, 0], gps[:, 1:4]),
+            "pos": pack_series(est[::PLOT_STRIDE, 0], est[::PLOT_STRIDE, 1:4]),
+            "vel": pack_series(est[::PLOT_STRIDE, 0], est[::PLOT_STRIDE, 4:7]),
+        },
     }
 
 
@@ -89,6 +154,7 @@ def _v2_simulation_kwargs(params: dict[str, Any]) -> dict[str, Any]:
 
     The web UI uses a 12-keyframe window by default (the command-line tool uses 16).
     """
+    noise = _noise_parameters(params)
     return {
         "mode": str(params.get("mode", "preset")),
         "preset_name": str(params.get("preset_name", "spiral_3d")),
@@ -99,8 +165,25 @@ def _v2_simulation_kwargs(params: dict[str, Any]) -> dict[str, Any]:
         "seed": int(params.get("seed", 42)),
         "gps_outages": params.get("gps_outages", [[8.0, 13.0]]),
         "gps_outlier_prob": float(params.get("gps_outlier_prob", 0.06)),
-        "window_size": int(params.get("window_size", 12)),
+        # The estimator itself rejects windows shorter than 2 keyframes.
+        "window_size": int(_number(params, "window_size", 12, float("-inf"), 40)),
         "output_dir": WORK_DIR / "v2_demo",
+        "noise": NoiseSettings(
+            accel_noise_std=noise["accel_noise_std"],
+            gyro_noise_std=noise["gyro_noise_std"],
+            accel_bias_init_std=noise["accel_bias_init_std"],
+            accel_bias_rw_std=noise["accel_bias_rw_std"],
+            gyro_bias_init_std=noise["gyro_bias_init_std"],
+            gyro_bias_rw_std=noise["gyro_bias_rw_std"],
+            wind_accel_std=noise["wind_accel_std"],
+            gps_noise_std=np.array(
+                [noise["gps_noise_std_xy"], noise["gps_noise_std_xy"], noise["gps_noise_std_z"]]
+            ),
+            gps_outlier_std=noise["gps_outlier_std"],
+        ),
+        "keyframe_hz": _number(params, "keyframe_hz", 2.0, 0.5, 20.0),
+        "gps_gate_scale": _number(params, "gps_gate_scale", 4.5, 0.1, 100.0),
+        "gn_max_iterations": int(_number(params, "gn_max_iterations", 3, 1, 10)),
     }
 
 

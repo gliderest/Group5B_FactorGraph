@@ -80,3 +80,7 @@ $env:PYTHONPATH="."
 ```
 
 In v2 mode the page shows a small panel in the bottom-right corner with the simulated drone's current position and velocity (FG v2 or IMU only), plus a log with one row every 0.5 s of simulated time. The values come from the `state` field of each stream chunk.
+
+Below the trajectory plots, the page draws the signals over time for both v1 and v2: raw accelerometer and gyroscope samples (100 Hz, body frame), GPS fixes, and the UAV position and velocity per axis, with GPS outages shaded. v2 streams them in the `signals` field of each chunk; v1 returns them in the `signals` field of the `/api/run` result.
+
+The form's "Tham số nhiễu (Noise) và Factor Graph" section sets the standard deviation of every simulated error source (accelerometer and gyroscope white noise, turn-on bias and bias random walk, GPS noise per axis, GPS outlier size, wind gusts in v2; 0 switches a source off) and the factor-graph tuning: window size, keyframe rate, GPS gate and Gauss-Newton iterations for v2; keyframe rate, IRLS iterations and Cauchy scale for v1. The factor graph weights its factors with the same noise values. The defaults reproduce the previous results; out-of-range values are rejected with an error message.

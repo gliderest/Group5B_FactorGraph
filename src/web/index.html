@@ -65,12 +65,38 @@
       gap: 16px;
     }
     @media (max-width: 900px) { .plots { grid-template-columns: 1fr; } }
+    .signals {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px;
+    }
+    .signal-plot { height: 250px; }
+    @media (max-width: 900px) { .signals { grid-template-columns: 1fr; } }
     table { width: 100%; border-collapse: collapse; font-size: 14px; }
     th, td { border: 1px solid #e5e7eb; padding: 8px 10px; text-align: right; }
     th:first-child, td:first-child { text-align: left; }
     th { background: #f3f4f6; }
     tr.highlight td { background: #ecfdf5; font-weight: 600; }
     #status { margin-left: 12px; font-size: 14px; color: #4b5563; }
+
+    /* Collapsible form with the noise levels and the factor-graph tuning. */
+    .settings {
+      margin-bottom: 14px;
+      padding: 8px 12px;
+      border: 1px solid #e5e7eb;
+      border-radius: 8px;
+      background: #f9fafb;
+    }
+    .settings summary { cursor: pointer; font-size: 14px; font-weight: 600; color: #111827; }
+    .settings h4 { margin: 12px 0 6px; font-size: 13.5px; color: #111827; }
+    .settings-hint { margin: 0 0 8px; font-size: 12.5px; color: #6b7280; }
+    button.reset-btn {
+      background: #fff;
+      color: #374151;
+      border: 1px solid #d1d5db;
+      padding: 6px 12px;
+      font-size: 13px;
+    }
 
     /* Corner panel: latest position and velocity of the simulated drone (v2 only). */
     .live-panel {
@@ -183,6 +209,88 @@
       </div>
     </div>
 
+    <details id="settings" class="settings" open>
+      <summary>Tham số nhiễu (Noise) và Factor Graph</summary>
+      <h4>Nhiễu cảm biến và môi trường</h4>
+      <p class="settings-hint">σ là độ lệch chuẩn của từng nguồn nhiễu; nhập 0 để tắt nguồn đó. Factor Graph dùng chính các σ này làm trọng số cho các factor.</p>
+      <div class="grid">
+        <div>
+          <label for="accel_noise_std">Gia tốc kế: nhiễu trắng σ (m/s²)</label>
+          <input id="accel_noise_std" type="number" value="0.08" min="0" step="0.01" />
+        </div>
+        <div>
+          <label for="accel_bias_init_std">Gia tốc kế: bias ban đầu σ (m/s²)</label>
+          <input id="accel_bias_init_std" type="number" value="0.15" min="0" step="0.01" />
+        </div>
+        <div>
+          <label for="accel_bias_rw_std">Gia tốc kế: bias random walk σ</label>
+          <input id="accel_bias_rw_std" type="number" value="0.005" min="0" step="0.001" />
+        </div>
+        <div>
+          <label for="gyro_noise_std">Con quay: nhiễu trắng σ (rad/s)</label>
+          <input id="gyro_noise_std" type="number" value="0.008" min="0" step="0.001" />
+        </div>
+        <div>
+          <label for="gyro_bias_init_std">Con quay: bias ban đầu σ (rad/s)</label>
+          <input id="gyro_bias_init_std" type="number" value="0.01" min="0" step="0.001" />
+        </div>
+        <div>
+          <label for="gyro_bias_rw_std">Con quay: bias random walk σ</label>
+          <input id="gyro_bias_rw_std" type="number" value="0.0005" min="0" step="0.0001" />
+        </div>
+        <div>
+          <label for="gps_noise_std_xy">GPS: nhiễu ngang x, y σ (m)</label>
+          <input id="gps_noise_std_xy" type="number" value="1.0" min="0" step="0.1" />
+        </div>
+        <div>
+          <label for="gps_noise_std_z">GPS: nhiễu độ cao z σ (m)</label>
+          <input id="gps_noise_std_z" type="number" value="1.8" min="0" step="0.1" />
+        </div>
+        <div>
+          <label for="gps_outlier_std">GPS: độ lệch điểm outlier σ (m)</label>
+          <input id="gps_outlier_std" type="number" value="18" min="0" step="1" />
+        </div>
+        <div id="wind_box">
+          <label for="wind_accel_std">Gió giật σ (m/s²) (chỉ v2)</label>
+          <input id="wind_accel_std" type="number" value="0.35" min="0" step="0.05" />
+        </div>
+      </div>
+      <h4>Factor Graph</h4>
+      <div id="fg_v2_box" class="grid">
+        <div>
+          <label for="window_size">Kích thước cửa sổ trượt (keyframe)</label>
+          <input id="window_size" type="number" value="12" min="2" max="40" step="1" />
+        </div>
+        <div>
+          <label for="v2_keyframe_hz">Tần số keyframe (Hz)</label>
+          <input id="v2_keyframe_hz" type="number" value="2" min="0.5" max="20" step="0.5" />
+        </div>
+        <div>
+          <label for="gps_gate_scale">Ngưỡng loại GPS sai lệch (số σ)</label>
+          <input id="gps_gate_scale" type="number" value="4.5" min="0.1" max="100" step="0.5" />
+        </div>
+        <div>
+          <label for="gn_max_iterations">Số vòng lặp Gauss-Newton tối đa</label>
+          <input id="gn_max_iterations" type="number" value="3" min="1" max="10" step="1" />
+        </div>
+      </div>
+      <div id="fg_v1_box" class="grid" style="display:none;">
+        <div>
+          <label for="v1_keyframe_hz">Tần số keyframe (Hz)</label>
+          <input id="v1_keyframe_hz" type="number" value="5" min="1" max="10" step="1" />
+        </div>
+        <div>
+          <label for="irls_iterations">Số vòng IRLS (giải lại có trọng số)</label>
+          <input id="irls_iterations" type="number" value="3" min="1" max="6" step="1" />
+        </div>
+        <div>
+          <label for="cauchy_scale">Thang Cauchy cho GPS (số σ)</label>
+          <input id="cauchy_scale" type="number" value="3.0" min="0.1" max="100" step="0.5" />
+        </div>
+      </div>
+      <button type="button" class="reset-btn" onclick="resetSettings()">Đặt lại mặc định</button>
+    </details>
+
     <button id="runBtn" onclick="runFusion()">Chạy Real-Time v2</button>
     <button id="stopBtn" class="stop-btn" onclick="stopStream()" style="display:none;" disabled>Dừng</button>
     <span id="status"></span>
@@ -215,6 +323,17 @@
     <div id="plot2d" style="height:460px;"></div>
   </div>
 
+  <div class="card">
+    <h3>Sóng tín hiệu theo thời gian (Signals)</h3>
+    <p style="font-size:13.5px;color:#4b5563;margin-top:0;">Tín hiệu thô của gia tốc kế và con quay (IMU 100 Hz, hệ thân), các lần đo GPS (chấm) cùng vị trí và vận tốc của UAV theo từng trục. Vùng nền đỏ nhạt là khoảng mất GPS.</p>
+    <div class="signals">
+      <div id="sigAcc" class="signal-plot"></div>
+      <div id="sigGyro" class="signal-plot"></div>
+      <div id="sigPos" class="signal-plot"></div>
+      <div id="sigVel" class="signal-plot"></div>
+    </div>
+  </div>
+
   <div class="card" style="font-size: 13.5px; line-height: 1.6; color: #374151;">
     <h4 style="margin-top: 0; margin-bottom: 8px;">Giải thích ý nghĩa trực quan:</h4>
     <ul style="margin: 0; padding-left: 20px;">
@@ -227,7 +346,7 @@
 
   <div id="livePanel" class="live-panel">
     <div class="live-head">
-      <b>Vị trí &amp; vận tốc real-time</b>
+      <b>UAV: vị trí &amp; vận tốc</b>
       <select id="liveSource" onchange="renderLivePanel()" title="Drone được hiển thị">
         <option value="fgv2">FG v2</option>
         <option value="nofg">IMU only</option>
@@ -291,6 +410,41 @@
     // ---------------------------------------------------------------------------
     // Form
     // ---------------------------------------------------------------------------
+    // Noise settings: request key == input id. They apply to both versions.
+    const NOISE_FIELDS = [
+      "accel_noise_std", "accel_bias_init_std", "accel_bias_rw_std",
+      "gyro_noise_std", "gyro_bias_init_std", "gyro_bias_rw_std",
+      "gps_noise_std_xy", "gps_noise_std_z", "gps_outlier_std", "wind_accel_std",
+    ];
+    // Factor-graph settings per version: request key -> input id.
+    const FACTOR_GRAPH_FIELDS = {
+      v2: {
+        window_size: "window_size",
+        keyframe_hz: "v2_keyframe_hz",
+        gps_gate_scale: "gps_gate_scale",
+        gn_max_iterations: "gn_max_iterations",
+      },
+      v1: {
+        keyframe_hz: "v1_keyframe_hz",
+        irls_iterations: "irls_iterations",
+        cauchy_scale: "cauchy_scale",
+      },
+    };
+
+    // An empty field becomes NaN, which JSON sends as null: the server then uses its default.
+    function readSettings(version) {
+      const settings = {};
+      for (const id of NOISE_FIELDS) settings[id] = parseFloat($(id).value);
+      for (const [key, id] of Object.entries(FACTOR_GRAPH_FIELDS[version])) {
+        settings[key] = parseFloat($(id).value);
+      }
+      return settings;
+    }
+
+    function resetSettings() {
+      for (const input of $("settings").querySelectorAll("input")) input.value = input.defaultValue;
+    }
+
     function toggleModeFields() {
       const mode = $("mode").value;
       $("preset_box").style.display = mode === "preset" ? "block" : "none";
@@ -302,6 +456,9 @@
       $("speed_box").style.display = isV2 ? "block" : "none";
       $("stopBtn").style.display = isV2 ? "inline-block" : "none";
       $("livePanel").style.display = isV2 ? "block" : "none";
+      $("fg_v2_box").style.display = isV2 ? "grid" : "none";
+      $("fg_v1_box").style.display = isV2 ? "none" : "grid";
+      $("wind_box").style.display = isV2 ? "block" : "none";
       $("runBtn").textContent = isV2 ? "Chạy Real-Time v2" : "Chạy Factor Graph v1";
     }
 
@@ -315,8 +472,9 @@
     }
 
     function readPayload() {
+      const version = $("version").value;
       return {
-        version: $("version").value,
+        version,
         mode: $("mode").value,
         preset_name: $("preset_name").value,
         seed: parseInt($("seed").value, 10),
@@ -327,6 +485,7 @@
         y_expr: $("y_expr").value,
         z_expr: $("z_expr").value,
         playback_speed: parseFloat($("playback_speed").value),
+        ...readSettings(version),
       };
     }
 
@@ -374,6 +533,10 @@
 
         renderTable(data.metrics);
         renderPlots(data);
+        if (data.signals) {
+          initSignalPlots(payload.duration_s, payload.gps_outages);
+          drawSignalBatch(data.signals);
+        }
         status.textContent = `Hoàn tất (${data.elapsed_s.toFixed(1)}s)`;
       } catch (err) {
         status.textContent = "Lỗi: " + err.message;
@@ -471,6 +634,7 @@
       const stopBtn = $("stopBtn");
 
       initV2LivePlots();
+      initSignalPlots(payload.duration_s, payload.gps_outages);
       resetLivePanel();
       activeAbortController = new AbortController();
       stopBtn.style.display = "inline-block";
@@ -490,6 +654,7 @@
           } else if (ev.type === "chunk") {
             drawV2Chunk(ev);
             recordLiveState(ev.metrics.t_now, ev.state);
+            queueV2Signals(ev);
             renderV2Table(ev.metrics);
             status.textContent = `Đang bay: t = ${ev.metrics.t_now.toFixed(1)}s / ${ev.metrics.duration_s.toFixed(1)}s`;
             gpsBadge.innerHTML = ev.in_outage
@@ -509,6 +674,7 @@
           status.textContent = "Lỗi: " + err.message;
         }
       } finally {
+        flushSignals();  // draw the samples still waiting for the next redraw
         activeAbortController = null;
         $("runBtn").disabled = false;
         stopBtn.disabled = true;
@@ -619,6 +785,105 @@
         const cells = [...drone.pos, ...drone.vel].map(v => `<td>${fmt2(v)}</td>`).join("");
         return `<tr><td>${sample.t.toFixed(1)}</td>${cells}</tr>`;
       }).join("");
+    }
+
+    // ---------------------------------------------------------------------------
+    // Signal waveforms: one time-series plot per signal, one trace per axis
+    // ---------------------------------------------------------------------------
+    const AXES = ["x", "y", "z"];
+    const AXIS_COLORS = { x: "#dc2626", y: GREEN, z: BLUE };
+    const SIGNAL_DRAW_PERIOD_MS = 150;  // v2: redraw the waveforms at most this often
+
+    // Traces 0-2 of every plot are the x/y/z lines; "sigPos" adds GPS markers as traces 3-5.
+    const SIGNAL_PLOTS = [
+      { id: "sigAcc", title: "Gia tốc kế IMU [m/s²]", prefix: "a" },
+      { id: "sigGyro", title: "Con quay IMU [rad/s]", prefix: "ω" },
+      { id: "sigPos", title: "Vị trí UAV và GPS [m]", prefix: "", withGps: true },
+      { id: "sigVel", title: "Vận tốc UAV [m/s]", prefix: "v" },
+    ];
+
+    let pendingSignals = newSignalBatch();
+    let lastSignalDraw = 0;
+
+    function newSeries() {
+      return { t: [], x: [], y: [], z: [] };
+    }
+
+    function newSignalBatch() {
+      return { acc: newSeries(), gyro: newSeries(), pos: newSeries(), vel: newSeries(), gps: newSeries() };
+    }
+
+    // Empty plots with a fixed time axis, so the waveforms grow from left to right.
+    function initSignalPlots(durationS, outages) {
+      const shapes = outages.map(([start, end]) => ({
+        type: "rect", xref: "x", yref: "paper", x0: start, x1: end, y0: 0, y1: 1,
+        fillcolor: "#fee2e2", opacity: 0.6, line: { width: 0 }, layer: "below",
+      }));
+      for (const plot of SIGNAL_PLOTS) {
+        const traces = AXES.map(axis => ({
+          type: "scatter", mode: "lines", name: plot.prefix + axis, x: [], y: [],
+          line: { color: AXIS_COLORS[axis], width: 1.2 },
+        }));
+        if (plot.withGps) {
+          for (const axis of AXES) {
+            traces.push({
+              type: "scatter", mode: "markers", name: "GPS " + axis, x: [], y: [],
+              marker: { color: AXIS_COLORS[axis], size: 5, opacity: 0.55 },
+            });
+          }
+        }
+        Plotly.newPlot(plot.id, traces, {
+          title: { text: plot.title, x: 0.02, xanchor: "left", font: { size: 13 } },
+          xaxis: { title: "t [s]", range: Number.isFinite(durationS) ? [0, durationS] : undefined },
+          margin: { l: 50, r: 12, b: 40, t: 34 },
+          legend: { orientation: "h", x: 1, xanchor: "right", y: 1.16 },
+          shapes,
+        });
+      }
+      pendingSignals = newSignalBatch();
+      lastSignalDraw = 0;
+    }
+
+    function extendSeries(plotId, series, traceIndices) {
+      if (!series || series.t.length === 0) return;
+      Plotly.extendTraces(plotId, {
+        x: AXES.map(() => series.t),
+        y: AXES.map(axis => series[axis]),
+      }, traceIndices);
+    }
+
+    // `batch` holds { t, x, y, z } series under acc, gyro, pos, vel and gps.
+    function drawSignalBatch(batch) {
+      extendSeries("sigAcc", batch.acc, [0, 1, 2]);
+      extendSeries("sigGyro", batch.gyro, [0, 1, 2]);
+      extendSeries("sigPos", batch.pos, [0, 1, 2]);
+      extendSeries("sigPos", batch.gps, [3, 4, 5]);
+      extendSeries("sigVel", batch.vel, [0, 1, 2]);
+    }
+
+    function appendSeries(target, t, xyz) {
+      target.t.push(...t);
+      for (const axis of AXES) target[axis].push(...xyz[axis]);
+    }
+
+    // v2: collect the samples of a stream chunk; the plots are redrawn a few times per second.
+    function queueV2Signals(ev) {
+      if (!ev.signals) return;  // server without waveform support
+      appendSeries(pendingSignals.acc, ev.signals.acc.t, ev.signals.acc);
+      appendSeries(pendingSignals.gyro, ev.signals.gyro.t, ev.signals.gyro);
+      appendSeries(pendingSignals.gps, ev.signals.gps_t, ev.gps);
+      appendSeries(pendingSignals.pos, ev.t, ev.fgv2);
+      if (ev.state) {
+        const [vx, vy, vz] = ev.state.fgv2.vel;
+        appendSeries(pendingSignals.vel, [ev.metrics.t_now], { x: [vx], y: [vy], z: [vz] });
+      }
+      if (performance.now() - lastSignalDraw >= SIGNAL_DRAW_PERIOD_MS) flushSignals();
+    }
+
+    function flushSignals() {
+      drawSignalBatch(pendingSignals);
+      pendingSignals = newSignalBatch();
+      lastSignalDraw = performance.now();
     }
 
     // Show the fields that match the initially selected version.
