@@ -1,0 +1,345 @@
+% !TeX program = xelatex
+% Tệp độc lập, mã hóa UTF-8. Biên dịch hai lần bằng XeLaTeX.
+% Thêm công thức ngay trong đoạn bằng \( ... \) hoặc dùng mẫu sau:
+% \begin{equation}\label{eq:ten-moi}
+%   y = f(x)
+% \end{equation}
+% Tham chiếu bằng \eqref{eq:ten-moi}. Dùng align cho nhiều dòng.
+\documentclass[11pt,a4paper]{article}
+\usepackage[margin=22mm,top=24mm,bottom=23mm,headheight=15pt]{geometry}
+\usepackage{fontspec}
+\setmainfont{texgyretermes-regular.otf}[BoldFont=texgyretermes-bold.otf,
+  ItalicFont=texgyretermes-italic.otf,BoldItalicFont=texgyretermes-bolditalic.otf]
+\setsansfont{texgyreheros-regular.otf}[BoldFont=texgyreheros-bold.otf,
+  ItalicFont=texgyreheros-italic.otf,BoldItalicFont=texgyreheros-bolditalic.otf,Scale=0.90]
+\usepackage{amsmath,amssymb,booktabs,tabularx,fancyhdr,titlesec}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,calc}
+\usepackage[unicode,hidelinks]{hyperref}
+
+% Kiểu trình bày và các khối dùng trong sơ đồ TikZ
+\definecolor{ink}{HTML}{17324D}
+\definecolor{sea}{HTML}{006C68}
+\definecolor{slate}{HTML}{45607A}
+\definecolor{sand}{HTML}{955107}
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\small\sffamily\bfseries\color{sea}NHÓM 5B\quad / \quad IMU + GPS}
+\fancyhead[R]{\small\sffamily\color{slate}\module}
+\fancyfoot[L]{\small\sffamily\color{slate}Tài liệu kỹ thuật \enspace / \enspace \module}
+\fancyfoot[R]{\sffamily\bfseries\color{sea}\thepage}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{5pt}
+\setlength{\emergencystretch}{1.5em}
+\renewcommand{\arraystretch}{1.23}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+\titleformat{\section}{\Large\sffamily\bfseries\color{ink}}{\color{sea}\thesection}{0.65em}{}
+\titleformat{\subsection}{\large\sffamily\bfseries\color{sea}}{\thesubsection}{0.65em}{}
+\titlespacing*{\section}{0pt}{12pt}{4pt}
+\titlespacing*{\subsection}{0pt}{8pt}{2pt}
+\newcommand{\doctitle}[1]{%
+  {\sffamily\bfseries\color{ink}\fontsize{23}{28}\selectfont #1\par}}
+\newcommand{\topic}[1]{\par\textcolor{sea}{\sffamily\bfseries #1}\quad}
+\newcommand{\noteBox}[2]{\par\medskip
+  \begingroup\setlength{\fboxsep}{9pt}%
+  \colorbox{sea!7}{\parbox{\dimexpr\linewidth-2\fboxsep\relax}{%
+    \textcolor{sea}{\sffamily\bfseries #1}\enspace #2}}\par\endgroup}
+\newcommand{\figtext}[1]{\par{\small\color{slate}#1\par}}
+\tikzset{
+  box/.style={rounded corners=3pt,draw=slate!70,fill=slate!6,
+    minimum height=12mm,inner sep=5pt,align=center,
+    font=\sffamily\small,text=ink,line width=.7pt},
+  input/.style={box,draw=sea!75,fill=sea!7},
+  result/.style={box,draw=ink,fill=ink,text=white},
+  extra/.style={box,draw=sand!75,fill=sand!7},
+  flow/.style={-{Stealth[length=2.4mm]},draw=slate,line width=.9pt},
+  tag/.style={font=\sffamily\footnotesize,text=slate,align=center}
+}
+\numberwithin{equation}{section}
+\raggedbottom
+
+\newcommand{\module}{Algorithm}
+\newcommand{\norm}[1]{\lVert #1\rVert_2}
+\DeclareMathOperator*{\argmin}{arg\,min}
+\hypersetup{pdftitle={Từ IMU và GPS đến quỹ đạo ước lượng},pdfauthor={Nhóm 5B}}
+
+\begin{document}
+\doctitle{Từ IMU và GPS đến quỹ đạo ước lượng}
+
+IMU ghi lại gia tốc và tốc độ quay ở tần số cao. GPS cho biết vị trí ở những thời điểm thưa hơn.
+Thuật toán kết hợp hai nguồn đo để tìm một quỹ đạo vừa phù hợp với chuyển động, vừa đi gần các vị trí GPS đáng tin cậy.
+
+\begin{center}
+\begin{tikzpicture}
+  \node[input,text width=39mm] (imu) at (0,0) {\textbf{IMU}\\Gia tốc và tốc độ quay};
+  \node[input,text width=39mm] (gps) at (0,-1.9) {\textbf{GPS}\\Vị trí và thời điểm đo};
+  \node[box,text width=44mm] (predict) at (5.55,0) {\textbf{Dự đoán chuyển động}\\Tích phân các mẫu IMU};
+  \node[box,text width=44mm] (match) at (5.55,-1.9) {\textbf{Ghép thời gian}\\Tìm nút ứng với mỗi GPS};
+  \node[box,text width=37mm,minimum height=31mm] (graph) at (11,-.95)
+    {\textbf{Factor graph}\\[3pt]Kết hợp trạng thái đầu, dự đoán IMU và vị trí GPS};
+  \node[result,text width=37mm] (solve) at (11,-4) {\textbf{Tối ưu}\\Giảm tổng sai số};
+  \node[input,text width=44mm] (path) at (5.55,-4) {\textbf{Quỹ đạo ước lượng}\\Vị trí, vận tốc, tư thế};
+  \node[extra,text width=39mm] (eval) at (0,-4) {\textbf{Đánh giá}\\So với quỹ đạo thật};
+  \draw[flow] (imu) -- (predict);
+  \draw[flow] (gps) -- (match);
+  \draw[flow] (predict) -- (predict -| graph.west);
+  \draw[flow] (match) -- (match -| graph.west);
+  \draw[flow] (graph) -- (solve);
+  \draw[flow] (solve) -- (path);
+  \draw[flow] (path) -- (eval);
+\end{tikzpicture}
+\end{center}
+\figtext{Đọc từ hai nhánh bên trái. IMU nối các thời điểm liên tiếp. GPS bổ sung mốc vị trí để hạn chế sai số tích lũy. Hàng dưới đi từ phải sang trái.}
+
+\section{Các đại lượng cần ước lượng}
+Tại thời điểm \(t_k\), một trạng thái (state) tập hợp các đại lượng mô tả phương tiện.
+Chuỗi trạng thái theo thời gian tạo thành quỹ đạo \(\mathcal X\).
+
+\begin{tabularx}{\linewidth}{@{}l l Y@{}}
+\toprule
+\textbf{Phiên bản} & \textbf{Trạng thái tại một nút} & \textbf{Ý nghĩa}\\
+\midrule
+Baseline 2D & \((p_x,p_y,v_x,v_y,\theta)\) & Vị trí, vận tốc và góc hướng trên mặt phẳng.\\
+Advanced 3D & \((p,v,\phi,b_a,b_g)\) & Năm nhóm, mỗi nhóm ba thành phần. Hai nhóm cuối là độ lệch cảm biến IMU.\\
+Realtime V2 & Như Advanced 3D & Giữ tối đa \(W\) mốc thời gian gần nhất để cập nhật liên tục.\\
+\bottomrule
+\end{tabularx}
+
+\topic{Tư thế (attitude)}
+Trong 2D, góc \(\theta\) cho biết phương tiện hướng về đâu. Trong 3D, có thể hình dung tư thế qua
+roll (nghiêng trái/phải), pitch (chúi lên/xuống) và yaw (quay trái/phải).
+Bộ giải lưu vectơ quay \(\phi\) và chuyển sang ba góc này khi xuất kết quả.
+
+\topic{Điều kiện ban đầu}
+Trong mô phỏng Baseline và Advanced, dòng đầu của dữ liệu thật (ground truth) cung cấp vị trí,
+vận tốc và tư thế ban đầu. Sau đó, các phép đo IMU và GPS ràng buộc quỹ đạo.
+Bộ đánh giá dùng chuỗi dữ liệu thật để tính sai số.
+
+\noteBox{Least-squares}{Phương pháp bình phương tối thiểu tìm các trạng thái làm tổng bình phương sai số nhỏ nhất. LMS (Least Mean Squares) là tên một thuật toán thích nghi khác.}
+
+\newpage
+\section{Dự đoán đường đi bằng IMU}
+\subsection{Tích phân chuyển động 2D}
+Từ trạng thái \(x_k\), ta dự đoán \(x_{k+1}\) sau khoảng \(\Delta t=t_{k+1}-t_k\).
+Ma trận \(R(\theta_k)\) quay gia tốc đo từ hệ thân \(b\) sang hệ cố định \(w\).
+Gọi \(\tilde\omega_k\) là tốc độ quay đo được. Phép dự đoán (dead reckoning) có dạng
+\begin{align}
+  a_{w,k} &= R(\theta_k)\,\tilde a_{b,k}, &
+  R(\theta) &= \begin{bmatrix}\cos\theta&-\sin\theta\\ \sin\theta&\cos\theta\end{bmatrix},\\
+  v_{k+1} &= v_k + a_{w,k}\Delta t, &
+  \theta_{k+1} &= \theta_k + \tilde\omega_k\Delta t,\\
+  p_{k+1} &= p_k+v_k\Delta t+\tfrac12 a_{w,k}\Delta t^2. \label{eq:predict}
+\end{align}
+Nhiễu và độ lệch IMU tích lũy sau nhiều lần tích phân. Đường dự đoán này là điểm khởi đầu cho bộ giải.
+
+\section{Baseline factor graph}
+Mỗi vòng tròn là một trạng thái tại thời điểm lấy mẫu IMU. Mỗi ô chữ nhật là một ràng buộc
+(factor). Đường nối cho biết ràng buộc phụ thuộc vào trạng thái nào.
+
+\begin{center}
+\begin{tikzpicture}[state/.style={circle,draw=ink,fill=ink,text=white,minimum size=10mm},
+                    factor/.style={box,minimum height=7mm,inner sep=4pt}]
+  \node[state] (x0) at (0,0) {\(x_0\)};
+  \node[state] (x1) at (4,0) {\(x_1\)};
+  \node[state] (x2) at (8,0) {\(x_2\)};
+  \node[factor] (prior) at (-2.5,0) {Prior};
+  \node[factor] (u0) at (2,0) {IMU};
+  \node[factor] (u1) at (6,0) {IMU};
+  \node[factor,fill=sea!8,draw=sea] (g0) at (0,-1.35) {GPS};
+  \node[factor,fill=sea!8,draw=sea] (g2) at (8,-1.35) {GPS};
+  \draw[slate,thick] (prior)--(x0)--(u0)--(x1)--(u1)--(x2) (g0)--(x0) (g2)--(x2);
+  \node[tag] at (4,-1.35) {Chỉ có IMU tại \(t_1\)};
+  \draw[slate,densely dashed] (x2) -- ++(1.9,0);
+\end{tikzpicture}
+\end{center}
+\figtext{Ví dụ rút gọn. Nếu GPS tại \(t_2\) kéo \(x_2\) về gần điểm đo, ràng buộc IMU nối \(x_1\) với \(x_2\) cũng có thể làm \(x_1\) dịch chuyển.}
+
+\subsection{Ba loại sai số}
+Residual \(r\) đo mức lệch giữa trạng thái đang xét và thông tin của một factor.
+Ký hiệu \(f\) là phép dự đoán ở mục 2.1, \(u_k=(\tilde a_{b,k},\tilde\omega_k)\) và \(z_k\) là vị trí GPS.
+\begin{align}
+  r_{\rm prior} &= x_0-x_{\rm init} &&\text{(trạng thái đầu)},\\
+  r_{{\rm IMU},k} &= x_{k+1}-f(x_k,u_k,\Delta t) &&\text{(chuyển động)},\\
+  r_{{\rm GPS},k} &= [p_{x,k},p_{y,k}]^\top-z_k &&\text{(vị trí)}.
+\end{align}
+Với thành phần góc, mã nguồn đưa hiệu góc về \([-\pi,\pi)\) để tránh sai số giả khi qua mốc \(\pi\).
+
+\subsection{Bình phương tối thiểu}
+Mỗi thành phần được chuẩn hóa theo độ lệch chuẩn của nó, \(\tilde r_d=r_d/\sigma_d\).
+Khi \(\sigma_d\) lớn, cùng một sai lệch sẽ đóng góp ít hơn. Gọi \(\mathcal G\) là tập chỉ số có GPS.
+\begin{equation}\label{eq:baseline}
+  \widehat{\mathcal X}=\argmin_{\mathcal X}
+  \left(\norm{\tilde r_{\rm prior}}^2+
+  \sum_k\norm{\tilde r_{{\rm IMU},k}}^2+
+  \sum_{k\in\mathcal G}\norm{\tilde r_{{\rm GPS},k}}^2\right).
+\end{equation}
+
+\subsection{Phạm vi của Baseline}
+Baseline là mốc so sánh dễ kiểm tra. IMU giữ đường đi liên tục giữa hai lần đo GPS, còn GPS hạn chế độ trôi của IMU. Mô hình 2D chưa ước lượng bias, chưa tính độ lệch ăng-ten hay đồng hồ, và chưa có cơ chế riêng cho mất tín hiệu hoặc điểm GPS ngoại lai.
+
+\newpage
+\section{Advanced factor graph}
+\subsection{Trạng thái 3D}
+Thay vì tạo một nút cho mỗi mẫu IMU, Advanced chọn các mốc chính (keyframe).
+Tại mỗi mốc, bộ giải ước lượng 15 thành phần
+\begin{equation}
+  X_k=(p_k,v_k,\phi_k,b_{a,k},b_{g,k}), \qquad R_k=\operatorname{Exp}(\phi_k).
+\end{equation}
+Hai vectơ \(b_a,b_g\) mô tả độ lệch (bias) của gia tốc kế và con quay hồi chuyển. Ước lượng chúng giúp giảm độ trôi khi bay dài. \(R_k\) quay vectơ từ hệ thân sang hệ cố định.
+
+\subsection{Gộp mẫu IMU giữa hai mốc}
+\begin{center}
+\begin{tikzpicture}
+  \node[input] (samples) at (0,0) {\textbf{Đo liên tiếp}\\\(u_i,u_{i+1},\ldots,u_{j-1}\)};
+  \node[box] (pre) at (4.4,0) {\textbf{Tích phân trước}\\\(\Delta p,\ \Delta v,\ \Delta R\)};
+  \node[result] (factor) at (9.2,0) {\textbf{Một factor IMU}\\Nối \(X_i\) với \(X_j\)};
+  \draw[flow] (samples) -- (pre);
+  \draw[flow] (pre) -- (factor);
+\end{tikzpicture}
+\end{center}
+Tích phân trước (preintegration) giảm số nút cần tối ưu. Với \(T=t_j-t_i\), \(g\) là gia tốc trọng trường và các lượng \(\Delta\) đã hiệu chỉnh theo bias tại \(i\), sai số của đoạn gồm
+\begin{align}
+  e_p &= R_i^\top(p_j-p_i-v_iT-\tfrac12 gT^2)-\Delta p,\\
+  e_v &= R_i^\top(v_j-v_i-gT)-\Delta v,\\
+  e_R &= \operatorname{Log}(\Delta R^\top R_i^\top R_j),\\
+  e_{b_a} &= b_{a,j}-b_{a,i}, \qquad e_{b_g}=b_{g,j}-b_{g,i}.
+\end{align}
+Hai dòng đầu so sánh vị trí và vận tốc với chuyển động suy ra từ IMU.
+Hàm \(\operatorname{Log}\) biến sai khác giữa hai phép quay thành vectơ ba chiều.
+Dòng cuối ràng buộc hai bias thay đổi chậm. Gọi \(\tilde r_{ij}\) là các sai số trên sau khi ghép và chuẩn hóa.
+
+\subsection{Vị trí ăng-ten và thời điểm GPS}
+Vectơ \(\ell_b\) (lever arm) nối tâm thân với ăng-ten trong hệ thân.
+Bộ giải trừ độ lệch đồng hồ trước khi ghép GPS với mẫu IMU gần nhất, rồi dự đoán vị trí ăng-ten.
+\begin{equation}
+  t_k=t_{\rm GPS,reported}-\Delta t_{\rm sync},\qquad
+  r_{{\rm GPS},k}=p_k+R_k\ell_b-z_k.
+\end{equation}
+
+\subsection{Giảm ảnh hưởng của GPS ngoại lai}
+Advanced giải lặp có cập nhật trọng số (IRLS). Đặt \(s_k=\norm{\tilde r_{{\rm GPS},k}}\).
+Mỗi vòng sau lần giải đầu dùng hệ số Cauchy tính từ nghiệm vòng trước.
+\begin{align}
+  w_k &= \frac{1}{1+(s_k/c)^2},\qquad c=3, \label{eq:cauchy}\\
+  F_{\rm 3D} &= \norm{\tilde r_{\rm prior}}^2+\sum_{(i,j)}\norm{\tilde r_{ij}}^2
+       +\sum_{k\in\mathcal G}\norm{w_k\,\tilde r_{{\rm GPS},k}}^2. \label{eq:advanced}
+\end{align}
+Bộ giải tìm \(\argmin_{\mathcal X} F_{\rm 3D}\). Khi \(s_k=c\), hệ số nhân residual là \(1/2\), nên đóng góp vào tổng bình phương còn \(1/4\). Mặc định có ba lần giải.
+
+\noteBox{Ví dụ về một điểm GPS ngoại lai}{Với \(s_k=9\), công thức \eqref{eq:cauchy} cho \(w_k=0.1\). Trong lần giải tiếp theo, tại cùng trạng thái, điểm GPS này đóng góp \(0.1^2\times9^2=0.81\) vào hàm mục tiêu, so với \(81\) khi dùng toàn bộ trọng số.}
+
+\newpage
+\section{Realtime V2}
+Advanced xử lý cả quỹ đạo trong một lần chạy (batch). Để cập nhật khi UAV đang bay,
+V2 chỉ tối ưu một cửa sổ trượt chứa tối đa \(W\) keyframe gần nhất.
+
+\begin{center}
+\begin{tikzpicture}
+  \foreach \k in {0,...,4}{
+    \node[tag] at (2.05*\k,0.72) {\(t_{\k}\)};
+  }
+  \node[tag,anchor=east] at (-1,0) {Trước};
+  \node[tag,anchor=east] at (-1,-1.25) {Sau};
+  \foreach \k in {0,...,3}{
+    \node[box,minimum height=8mm,minimum width=15mm] at (2.05*\k,0) {\(X_{\k}\)};
+  }
+  \foreach \k in {1,...,3}{
+    \node[input,minimum height=8mm,minimum width=15mm] at (2.05*\k,-1.25) {\(X_{\k}\)};
+  }
+  \node[result,minimum height=8mm,minimum width=15mm] at (8.2,-1.25) {\(X_4\)};
+  \node[tag] at (0,-1.25) {Bỏ \(X_0\)};
+  \node[tag] at (8.2,0) {Mốc mới};
+  \draw[flow] (0,-.46) -- (0,-.91);
+  \draw[flow] (8.2,-.28) -- (8.2,-.81);
+\end{tikzpicture}
+\end{center}
+\figtext{Ví dụ \(W=4\). Khi \(X_4\) đến, cửa sổ chuyển từ \(X_0,\ldots,X_3\) sang \(X_1,\ldots,X_4\). Một prior xấp xỉ giữ mốc đầu mới \(X_1\) gần ước lượng đã có.}
+
+\subsection{Bài toán trong cửa sổ}
+Trong mô phỏng vòng kín, bộ điều khiển cung cấp độ biến thiên vận tốc đã ra lệnh \(\Delta v_{\rm cmd}\).
+Gió có thể làm vận tốc thực khác dự kiến nên đây là ràng buộc mềm.
+\begin{align}
+ r_{{\rm cmd},ij} &= (v_j-v_i)-\Delta v_{{\rm cmd},ij},\\
+ \widehat{\mathcal X}_{W} &= \argmin_{\mathcal X_W}
+  \left(F_{{\rm 3D},W}+\sum_{(i,j)\,\text{có lệnh}}\norm{\tilde r_{{\rm cmd},ij}}^2\right).
+\end{align}
+\(F_{{\rm 3D},W}\) dùng các factor trong cửa sổ theo \eqref{eq:advanced}.
+V2 tính hệ số GPS lúc dựng đồ thị với \(w_k=1/[1+(s_k/4.5)^4]\).
+
+\subsection{Cập nhật Gauss--Newton}
+Từ vectơ residual \(r\), V2 xấp xỉ ma trận đạo hàm \(J\) bằng sai phân hữu hạn.
+Số hạng \(\lambda I\) giúp ổn định bước giải.
+\begin{equation}
+  (J^\top J+\lambda I)\delta=-J^\top r,\qquad
+  \mathcal X_{\text{mới}}=\mathcal X_{\text{cũ}}+\alpha\delta .
+\end{equation}
+Nếu bước đầy đủ làm tăng sai số, bộ giải thử lần lượt \(\alpha=1/2,1/4,1/8\) (backtracking).
+Mỗi lần cập nhật dùng tối đa ba vòng Gauss--Newton để giới hạn thời gian xử lý.
+
+\subsection{Điều khiển vòng kín}
+\begin{center}
+\begin{tikzpicture}
+  \node[input] (ref) at (0,0) {\textbf{Mục tiêu}\\\(p^*,v^*,a^*\)};
+  \node[box] (pd) at (3.7,0) {\textbf{Điều khiển PD}\\Tính lệnh \(a_{\rm cmd}\)};
+  \node[box] (uav) at (8,0) {\textbf{UAV và gió}\\Chuyển động thật};
+  \node[input] (sensors) at (12,0) {\textbf{IMU và GPS}\\Số đo mới};
+  \node[result] (v2) at (8,-1.95) {\textbf{Factor graph V2}\\Cập nhật trạng thái};
+  \draw[flow] (ref)--(pd);
+  \draw[flow] (pd)--(uav);
+  \draw[flow] (uav)--(sensors);
+  \draw[flow] (sensors) |- (v2);
+  \draw[flow] (v2) -| node[tag,pos=.22,above] {\(\hat p,\hat v\)} (pd);
+\end{tikzpicture}
+\end{center}
+Bộ điều khiển cộng gia tốc tham chiếu và phần hiệu chỉnh theo sai số vị trí, vận tốc.
+\begin{equation}
+  a_{\rm cmd}=a^*+K_p(p^*-\hat p)+K_d(v^*-\hat v).
+\end{equation}
+Nhánh IMU-only dùng dự đoán quán tính. Nhánh FG V2 dùng trạng thái đã kết hợp GPS.
+Hai nhánh chịu cùng chuỗi gió và nhiễu để so sánh khả năng bám đường.
+
+\newpage
+\section{Đánh giá kết quả}
+Với \(N\) thời điểm đã ghép, ký hiệu \(p_i,v_i\) là giá trị thật, \(\hat p_i,\hat v_i\) là ước lượng.
+Căn bậc hai của trung bình bình phương sai số (RMSE) có cùng đơn vị với đại lượng đang đo.
+\begin{align}
+  \operatorname{RMSE}_{p} &=
+    \sqrt{\frac{1}{N}\sum_{i=1}^{N}\norm{\hat p_i-p_i}^2}, \label{eq:rmse-p}\\
+  \operatorname{RMSE}_{v} &=
+    \sqrt{\frac{1}{N}\sum_{i=1}^{N}\norm{\hat v_i-v_i}^2}.
+\end{align}
+Sai số vị trí tính bằng mét, sai số vận tốc tính bằng m/s. Dù GPS chỉ cung cấp vị trí, vận tốc vẫn là một phần của trạng thái. IMU cùng các ràng buộc giữa những thời điểm liên tiếp cho phép suy ra vận tốc.
+
+\noteBox{Ví dụ tính RMSE}{Nếu khoảng cách từ ba vị trí ước lượng đến vị trí thật lần lượt là \(0\), \(3\) và \(4\) m thì \(\operatorname{RMSE}_p=\sqrt{(0^2+3^2+4^2)/3}\approx 2.89\) m. Sai số lớn nhất là \(4\) m.}
+
+\subsection{Đọc các chỉ số}
+\begin{tabularx}{\linewidth}{@{}l Y@{}}
+\toprule
+\textbf{Chỉ số} & \textbf{Câu hỏi cần trả lời}\\
+\midrule
+Position Max Error & Tại thời điểm tệ nhất, ước lượng cách vị trí thật bao nhiêu mét?\\
+Heading RMSE & Hướng đi trên mặt phẳng sai bao nhiêu sau khi quy hiệu góc về một chu kỳ?\\
+Roll, Pitch, Yaw RMSE & Trong ba góc tư thế 3D, góc nào có sai số lớn nhất?\\
+Tracking RMSE & Trong mô phỏng vòng kín, UAV thật bám sát quỹ đạo mục tiêu đến mức nào?\\
+Mean solve time & Trung bình mỗi lần tối ưu một keyframe cần bao nhiêu thời gian?\\
+\bottomrule
+\end{tabularx}
+
+\topic{Ước lượng và bám đường}
+Một UAV có thể biết chính xác mình đang ở đâu nhưng vẫn bị gió đẩy lệch mục tiêu.
+Khi đó sai số ước lượng \(\norm{\hat p-p}\) nhỏ, còn sai số bám đường \(\norm{p-p^*}\) lớn.
+
+\section{Tóm tắt quá trình nâng cấp}
+\begin{tabularx}{\linewidth}{@{}l Y Y@{}}
+\toprule
+\textbf{Phiên bản} & \textbf{Cách giải} & \textbf{Kết quả sử dụng}\\
+\midrule
+Baseline & Tối ưu chung prior, IMU và GPS tại các nút 2D. & Quỹ đạo 2D làm mốc so sánh với tích phân IMU.\\
+Advanced & Tích phân trước, ước lượng bias, xử lý lệch ăng-ten, lệch thời gian và GPS ngoại lai. & Quỹ đạo 3D trên toàn phiên bay. Có thể dùng nhiều vòng giải để đánh giá sau chuyến bay.\\
+Realtime V2 & Trượt cửa sổ, thêm ràng buộc lệnh và giới hạn số bước Gauss--Newton. & Cấp trạng thái mới cho bộ điều khiển sau mỗi lần cập nhật, theo dõi thời gian giải từng mốc.\\
+\bottomrule
+\end{tabularx}
+
+\topic{Khi GPS bị gián đoạn}
+Trong khoảng mất tín hiệu, đồ thị thiếu các mốc vị trí GPS. IMU vẫn nối các trạng thái nên bộ giải có thể tiếp tục ước lượng, nhưng sai số có thể tích lũy cho tới khi GPS trở lại.
+\end{document}

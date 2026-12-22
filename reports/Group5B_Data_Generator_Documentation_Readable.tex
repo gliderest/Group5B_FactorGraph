@@ -1,0 +1,322 @@
+% !TeX program = xelatex
+% Tệp độc lập, mã hóa UTF-8. Biên dịch hai lần bằng XeLaTeX.
+% Thêm công thức ngay trong đoạn bằng \( ... \) hoặc dùng mẫu sau:
+% \begin{equation}\label{eq:ten-moi}
+%   y = f(x)
+% \end{equation}
+% Tham chiếu bằng \eqref{eq:ten-moi}. Dùng align cho nhiều dòng.
+\documentclass[11pt,a4paper]{article}
+\usepackage[margin=22mm,top=24mm,bottom=23mm,headheight=15pt]{geometry}
+\usepackage{fontspec}
+\setmainfont{texgyretermes-regular.otf}[BoldFont=texgyretermes-bold.otf,
+  ItalicFont=texgyretermes-italic.otf,BoldItalicFont=texgyretermes-bolditalic.otf]
+\setsansfont{texgyreheros-regular.otf}[BoldFont=texgyreheros-bold.otf,
+  ItalicFont=texgyreheros-italic.otf,BoldItalicFont=texgyreheros-bolditalic.otf,Scale=0.90]
+\usepackage{amsmath,amssymb,booktabs,tabularx,fancyhdr,titlesec}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,calc}
+\usepackage[unicode,hidelinks]{hyperref}
+
+% Kiểu trình bày và các khối dùng trong sơ đồ TikZ
+\definecolor{ink}{HTML}{17324D}
+\definecolor{sea}{HTML}{006C68}
+\definecolor{slate}{HTML}{45607A}
+\definecolor{sand}{HTML}{955107}
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\small\sffamily\bfseries\color{sea}NHÓM 5B\quad / \quad IMU + GPS}
+\fancyhead[R]{\small\sffamily\color{slate}\module}
+\fancyfoot[L]{\small\sffamily\color{slate}Tài liệu kỹ thuật \enspace / \enspace \module}
+\fancyfoot[R]{\sffamily\bfseries\color{sea}\thepage}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{5pt}
+\setlength{\emergencystretch}{1.5em}
+\renewcommand{\arraystretch}{1.23}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+\titleformat{\section}{\Large\sffamily\bfseries\color{ink}}{\color{sea}\thesection}{0.65em}{}
+\titleformat{\subsection}{\large\sffamily\bfseries\color{sea}}{\thesubsection}{0.65em}{}
+\titlespacing*{\section}{0pt}{12pt}{4pt}
+\titlespacing*{\subsection}{0pt}{8pt}{2pt}
+\newcommand{\doctitle}[1]{%
+  {\sffamily\bfseries\color{ink}\fontsize{23}{28}\selectfont #1\par}}
+\newcommand{\topic}[1]{\par\textcolor{sea}{\sffamily\bfseries #1}\quad}
+\newcommand{\noteBox}[2]{\par\medskip
+  \begingroup\setlength{\fboxsep}{9pt}%
+  \colorbox{sea!7}{\parbox{\dimexpr\linewidth-2\fboxsep\relax}{%
+    \textcolor{sea}{\sffamily\bfseries #1}\enspace #2}}\par\endgroup}
+\newcommand{\figtext}[1]{\par{\small\color{slate}#1\par}}
+\tikzset{
+  box/.style={rounded corners=3pt,draw=slate!70,fill=slate!6,
+    minimum height=12mm,inner sep=5pt,align=center,
+    font=\sffamily\small,text=ink,line width=.7pt},
+  input/.style={box,draw=sea!75,fill=sea!7},
+  result/.style={box,draw=ink,fill=ink,text=white},
+  extra/.style={box,draw=sand!75,fill=sand!7},
+  flow/.style={-{Stealth[length=2.4mm]},draw=slate,line width=.9pt},
+  tag/.style={font=\sffamily\footnotesize,text=slate,align=center}
+}
+\numberwithin{equation}{section}
+\raggedbottom
+
+\newcommand{\module}{Data Generator}
+\hypersetup{pdftitle={Mô phỏng quỹ đạo và số đo IMU, GPS},pdfauthor={Nhóm 5B}}
+
+\begin{document}
+\doctitle{Mô phỏng quỹ đạo và số đo IMU, GPS}
+
+Data Generator tạo một đường đi cho xe hoặc UAV, sau đó mô phỏng những gì cảm biến sẽ đo được trên đường đi ấy. Vì đã biết quỹ đạo thật (ground truth), nhóm có thể tính được sai số của thuật toán ước lượng.
+
+\section{Từ cấu hình đến bộ dữ liệu}
+Chọn thời lượng, tần số lấy mẫu, dạng đường đi, mức nhiễu và seed. Từ cùng một chuyển động, chương trình tạo ba bảng dữ liệu theo thời gian và lưu cấu hình đi kèm.
+
+\begin{center}
+\begin{tikzpicture}
+  \node[input,text width=54mm] (cfg) at (0,0) {\textbf{Cấu hình mô phỏng}\\Ví dụ 30 giây, đường hình số 8};
+  \node[extra,text width=39mm] (meta) at (5.55,0) {\textbf{Thông số đã dùng}\\\texttt{metadata.json}};
+  \node[box,text width=64mm] (truth) at (0,-2) {\textbf{Tính chuyển động thật}\\Vị trí, vận tốc, gia tốc và tư thế};
+  \node[box,text width=41mm] (imu) at (-5.35,-4.3) {\textbf{Mô phỏng IMU}\\Đổi hệ trục, thêm nhiễu};
+  \node[box,text width=41mm] (gt) at (0,-4.3) {\textbf{Giữ giá trị thật}\\Làm mốc so sánh};
+  \node[box,text width=41mm] (gps) at (5.35,-4.3) {\textbf{Mô phỏng GPS}\\Lấy mẫu thưa, thêm nhiễu};
+  \node[result,text width=41mm] (outimu) at (-5.35,-6) {\texttt{imu.csv}};
+  \node[result,text width=41mm] (outgt) at (0,-6) {\texttt{ground\_truth.csv}};
+  \node[result,text width=41mm] (outgps) at (5.35,-6) {\texttt{gps.csv}};
+  \draw[flow] (cfg) -- (meta);
+  \draw[flow] (cfg) -- (truth);
+  \coordinate (split) at (0,-3.15);
+  \draw[flow] (truth) -- (gt);
+  \draw[flow] (split) -| (imu);
+  \draw[flow] (split) -| (gps);
+  \draw[flow] (imu) -- (outimu);
+  \draw[flow] (gt) -- (outgt);
+  \draw[flow] (gps) -- (outgps);
+\end{tikzpicture}
+\end{center}
+\figtext{Hai nhánh ngoài tạo số đo cảm biến. Nhánh giữa lưu chuyển động chuẩn để khởi tạo và đánh giá. Mức nhiễu của hai cảm biến được cấu hình riêng.}
+
+\section{Các khái niệm cần biết}
+\begin{tabularx}{\linewidth}{@{}l Y@{}}
+\toprule
+\textbf{Thuật ngữ} & \textbf{Ý nghĩa trong mô phỏng}\\
+\midrule
+World frame \(w\) & Hệ trục cố định trên bản đồ. GPS trả về vị trí trong hệ này.\\
+Body frame \(b\) & Hệ trục gắn trên thân. Khi phương tiện quay, các trục của IMU quay theo.\\
+Vị trí \(p\) & Tọa độ của phương tiện, đo bằng mét. Trong 2D, \(p=[x,y]^\top\).\\
+Vận tốc \(v\) & Tốc độ có hướng, đo bằng m/s. Trong 2D, \(v=[v_x,v_y]^\top\).\\
+Góc hướng \(\theta\) & Hướng phương tiện trên mặt phẳng, gọi là heading.\\
+Tư thế (attitude) & Cách thân phương tiện nghiêng và quay trong không gian.\\
+Nhiễu (noise) & Sai số ngẫu nhiên làm số đo khác với giá trị thật.\\
+\bottomrule
+\end{tabularx}
+
+\noteBox{Hình dung tư thế}{UAV có thể giữ nguyên vị trí và xoay tại chỗ. Roll mô tả nghiêng trái/phải, pitch mô tả chúi lên/xuống và yaw mô tả quay trái/phải. Trên mặt phẳng, Baseline chỉ cần một góc hướng \(\theta\).}
+
+\newpage
+\section{Tạo đường đi Baseline 2D}
+Trên mặt phẳng \(x\)--\(y\), mỗi thời điểm có vị trí \(p(t)\), vận tốc \(v(t)=\dot p(t)\) và gia tốc \(a(t)=\ddot p(t)\).
+Generator hỗ trợ ba cách xác định đường đi.
+
+\subsection{Đường đi có sẵn}
+Ngoài đường tròn, nhóm dùng đường hình số 8 để mô phỏng chuyển động đổi hướng liên tục.
+Lấy đạo hàm từng tọa độ theo thời gian \(t\) tính bằng giây, ta được
+\begin{align}
+ x(t)&=30\sin(0.2t), & y(t)&=15\sin(0.4t),\label{eq:figure8}\\
+ v_x(t)&=6\cos(0.2t), & v_y(t)&=6\cos(0.4t),\\
+ a_x(t)&=-1.2\sin(0.2t), & a_y(t)&=-2.4\sin(0.4t).
+\end{align}
+
+\begin{center}
+\begin{tikzpicture}[x=.16cm,y=.16cm]
+  \draw[flow] (-34,0)--(35,0) node[right,tag] {\(x\) (m)};
+  \draw[flow] (0,-17)--(0,18) node[above,tag] {\(y\) (m)};
+  \foreach \x in {-30,-15,15,30}{
+    \draw[slate] (\x,0.45)--(\x,-0.45) node[below,tag] {\(\x\)};
+  }
+  \foreach \y in {-15,15}{
+    \draw[slate] (-.45,\y)--(.45,\y) node[left,tag] {\(\y\)};
+  }
+  \draw[sea,line width=1.4pt,domain=0:360,samples=181,smooth,variable=\u]
+    plot ({30*sin(\u)},{15*sin(2*\u)});
+  \draw[-{Stealth[length=3.2mm]},sand,very thick]
+    plot[domain=12:25,samples=12,variable=\u] ({30*sin(\u)},{15*sin(2*\u)});
+  \fill[ink] (0,0) circle[radius=2.4pt];
+  \node[tag,anchor=north west] at (0,-.4) {\(t=0\)};
+\end{tikzpicture}
+\end{center}
+\figtext{Một chu kỳ đầy đủ của \eqref{eq:figure8} kéo dài \(10\pi\approx31.42\) giây. Lúc xuất phát, \(v_x=v_y=6\) m/s nên phương tiện đi lên về phía phải, theo mũi tên.}
+
+\subsection{Đường đi Fourier ngẫu nhiên}
+Mỗi trục là tổng các sóng sin có biên độ \(A_h\), tần số góc \(\omega_h\) và pha \(\varphi_h\) được lấy ngẫu nhiên theo seed. Có thể tạo đường đi phức tạp mà vẫn tính được đạo hàm liên tục.
+\begin{equation}
+ x(t)=x_0+\sum_{h=1}^{H} A_h\sin(\omega_h t+\varphi_h).
+\end{equation}
+
+\subsection{Nhập phương trình riêng}
+Giao diện web nhận \(x(t),y(t)\) do người dùng nhập. Hàm \texttt{expression\_axis} hiện tạo hai ký hiệu \(t\) với giả thiết khác nhau trong SymPy. Do đó vị trí có thể đúng trong khi vận tốc và gia tốc đều bằng 0. Khi dùng \texttt{custom\_equation}, cần kiểm tra các cột vận tốc trong \texttt{ground\_truth.csv} trước khi đánh giá.
+
+\section{Từ chuyển động thật đến số đo IMU}
+IMU đo gia tốc và tốc độ quay trên thân. Trong Baseline, hướng thân đi theo vectơ vận tốc.
+Với \(\varepsilon=10^{-9}\) để tránh chia cho 0, ta có
+\begin{equation}
+  \theta=\operatorname{atan2}(v_y,v_x), \qquad
+  \omega=\frac{v_xa_y-v_ya_x}{v_x^2+v_y^2+\varepsilon},\qquad
+  a_b=R(\theta)^\top a_w .
+\end{equation}
+\(R(\theta)\) quay từ hệ thân sang hệ cố định. Generator dùng ma trận chuyển vị để đổi theo chiều ngược lại trước khi thêm nhiễu.
+
+\newpage
+\subsection{Ba nguồn nhiễu của Baseline}
+Mỗi số đo bằng giá trị thật cộng với nhiễu trắng Gaussian có trung bình bằng 0.
+Các mẫu ở những thời điểm khác nhau độc lập. Độ lệch chuẩn \(\sigma\) điều khiển độ lớn điển hình của sai số. Dấu ngã chỉ số đo có nhiễu, \(k\) chỉ mẫu IMU và \(m\) chỉ lần đo GPS.
+
+\topic{Gia tốc kế (accelerometer)}
+Hai cột \texttt{ax}, \texttt{ay} ghi gia tốc dọc các trục thân, đơn vị \(\mathrm{m/s^2}\).
+Ma trận đơn vị \(I_2\) cho biết hai trục có cùng phương sai và nhiễu độc lập.
+\begin{equation}
+  n_{a,k}\sim\mathcal N(0,\sigma_a^2 I_2), \qquad
+  \tilde a_{b,k}=a_{b,k}+n_{a,k},\qquad
+  \sigma_a=0.15\,\mathrm{m/s^2}.
+\end{equation}
+
+\topic{Con quay hồi chuyển (gyroscope)}
+Cột \texttt{gyro} ghi tốc độ thay đổi góc hướng. Baseline chỉ cần một giá trị cho mỗi thời điểm.
+\begin{equation}
+ n_{\omega,k}\sim\mathcal N(0,\sigma_\omega^2),\qquad
+ \tilde\omega_k=\omega_k+n_{\omega,k},\qquad
+ \sigma_\omega=0.02\,\mathrm{rad/s}.
+\end{equation}
+
+\topic{Vị trí GPS}
+Tại thời điểm GPS trùng mẫu IMU thứ \(k_m\), chương trình cộng nhiễu riêng vào hai tọa độ trên bản đồ.
+\begin{equation}\label{eq:gps2}
+ n_{p,m}\sim\mathcal N(0,\sigma_{\rm GPS}^2 I_2), \qquad
+ \tilde p_{{\rm GPS},m}=p_{k_m}+n_{p,m},\qquad
+ \sigma_{\rm GPS}=1.2\,\mathrm m .
+\end{equation}
+Các giá trị \(\sigma\) ở trên là mặc định của Baseline. Tệp \texttt{metadata.json} lưu các giá trị thực tế của lần chạy.
+
+\section{GPS lấy mẫu thưa hơn IMU như thế nào?}
+Với IMU \(50\) Hz và GPS \(2\) Hz, IMU lấy mẫu mỗi \(0.02\) giây, còn GPS lấy mẫu mỗi \(0.5\) giây. Cứ 25 bước IMU, chương trình lấy một vị trí thật để tạo số đo GPS theo \eqref{eq:gps2}.
+
+\begin{center}
+\begin{tikzpicture}[x=.25cm]
+  \foreach \k/\time in {0/0,25/0.5,50/1.0}{
+    \draw[slate!40,dashed] (\k,.4)--(\k,-1.65);
+    \node[tag] at (\k,-1.95) {\(\time\) s};
+    \fill[sand] (\k,-1.25) circle[radius=3pt];
+  }
+  \node[tag,anchor=east] at (-1,0) {IMU\\50 Hz};
+  \node[tag,anchor=east] at (-1,-1.25) {GPS\\2 Hz};
+  \foreach \k in {0,...,50}{\fill[sea] (\k,0) circle[radius=1.55pt];}
+  \draw[slate,Stealth-Stealth] (0,.5)--(25,.5) node[midway,above,tag] {25 bước IMU};
+  \draw[slate,Stealth-Stealth] (25,.5)--(50,.5) node[midway,above,tag] {25 bước IMU};
+\end{tikzpicture}
+\end{center}
+\figtext{Tính cả hai đầu mút của giây đầu tiên, có 51 dấu xanh và 3 dấu nâu. Mẫu tại \(t=0\) xuất hiện ở cả hai hàng.}
+
+Với tần số bất kỳ, chương trình làm tròn tỉ số tần số để chọn bước nguyên \(s\).
+\begin{equation}
+  s=\max\left(1,\operatorname{round}\left(\frac{f_{\rm IMU}}{f_{\rm GPS}}\right)\right),
+  \qquad k_m=ms,\quad m=0,1,\ldots
+\end{equation}
+
+\noteBox{Giới hạn của Baseline}{Ba nguồn nhiễu trên mô tả sai số ngẫu nhiên từng mẫu. Advanced bổ sung bias, độ trôi bias, các khoảng mất GPS và những điểm GPS sai lệch lớn.}
+
+\newpage
+\section{Advanced Generator trong không gian 3D}
+UAV có thể thay đổi độ cao và tư thế. Mô phỏng 3D còn tính đến trọng lực, độ lệch cảm biến,
+vị trí lắp ăng-ten, sai lệch đồng hồ và các sự cố của GPS.
+
+\subsection{Gia tốc riêng và tốc độ quay}
+Với hệ trục Đông, Bắc, Lên (ENU), \(g=[0,0,-9.81]^\top\,\mathrm{m/s^2}\).
+Ma trận \(R_{wb,k}\) quay từ hệ thân sang ENU. Gia tốc kế đo gia tốc riêng \(f_b\).
+\begin{align}
+ n_{a,k}&\sim\mathcal N(0,\sigma_a^2 I_3),\qquad
+ n_{g,k}\sim\mathcal N(0,\sigma_g^2 I_3),\\
+ \tilde f_{b,k}&=R_{wb,k}^\top(a_{w,k}-g)+b_{a,k}+n_{a,k},\\
+ \tilde\omega_{b,k}&=\omega_{b,k}+b_{g,k}+n_{g,k}.
+\end{align}
+Khi UAV đứng yên, trục \(z\) của thân hướng lên và bỏ qua sai số, gia tốc kế đọc \(+9.81\,\mathrm{m/s^2}\) trên trục này. Đó là hệ quả của phép trừ \(g\).
+
+\subsection{Bias và bước đi ngẫu nhiên}
+Nhiễu trắng thay đổi độc lập theo từng mẫu. Bias tồn tại qua nhiều mẫu và có thể trôi dần theo mô hình bước đi ngẫu nhiên (random walk).
+Generator lấy bias ban đầu rồi cộng một lượng ngẫu nhiên tại mỗi bước \(\Delta t\).
+\begin{align}
+ b_{a,0}&\sim\mathcal N(0,\sigma_{b_a,0}^2 I_3), &
+ b_{g,0}&\sim\mathcal N(0,\sigma_{b_g,0}^2 I_3),\\
+ b_{a,k+1}&=b_{a,k}+q_{a,k}, &
+ q_{a,k}&\sim\mathcal N(0,\sigma_{b_a,\rm rw}^2\Delta t\,I_3),\\
+ b_{g,k+1}&=b_{g,k}+q_{g,k}, &
+ q_{g,k}&\sim\mathcal N(0,\sigma_{b_g,\rm rw}^2\Delta t\,I_3).
+\end{align}
+Độ lệch chuẩn ban đầu quyết định mức bias lúc bật cảm biến. Độ lệch chuẩn của mỗi bước trôi là \(\sigma_{\rm rw}\sqrt{\Delta t}\). Đặt \(\sigma_{\rm rw}=0\) để giữ bias cố định suốt phiên chạy.
+
+\subsection{GPS 3D, mất tín hiệu và điểm ngoại lai}
+\begin{center}
+\begin{tikzpicture}
+  \node[input,text width=31mm] (sample) at (0,0) {\textbf{Mốc GPS}\\Theo lịch lấy mẫu};
+  \node[box,text width=35mm] (check) at (4.6,0) {\textbf{Trong khoảng}\\\textbf{mất tín hiệu?}};
+  \node[extra,text width=43mm] (drop) at (10.25,1.02) {\textbf{Bỏ mẫu}\\Không ghi dòng GPS};
+  \node[result,text width=43mm] (keep) at (10.25,-1.02) {\textbf{Tạo số đo}\\Tính vị trí và thêm nhiễu};
+  \draw[flow] (sample)--(check);
+  \draw[flow] (check.north) |- node[tag,pos=.75,above] {Có} (drop);
+  \draw[flow] (check.south) |- node[tag,pos=.75,below] {Không} (keep);
+\end{tikzpicture}
+\end{center}
+Khoảng mất tín hiệu (outage) loại các mẫu từ đầu đến cuối khoảng, tính cả hai mốc biên.
+Với mẫu còn lại, vectơ \(\ell_b\) biểu diễn độ lệch từ tâm thân đến ăng-ten (lever arm).
+\begin{align}
+ n_{{\rm GPS},k}&\sim\mathcal N\bigl(0,\operatorname{diag}(\sigma_x^2,\sigma_y^2,\sigma_z^2)\bigr),\\
+ p_{{\rm ant},k}&=p_{{\rm body},k}+R_{wb,k}\ell_b,\\
+ z_{{\rm GPS},k}&=p_{{\rm ant},k}+n_{{\rm GPS},k}+I_{{\rm out},k}\,n_{{\rm out},k},\\
+ t_{\rm GPS,reported}&=t_{\rm IMU,true}+\Delta t_{\rm sync}. \label{eq:clock}
+\end{align}
+Với xác suất \(p_{\rm out}\), chỉ báo \(I_{{\rm out},k}=1\) làm phát sinh một điểm ngoại lai (outlier).
+Sai số bổ sung có phân bố Gaussian với độ lệch chuẩn lớn, thường 15--20 m. Các mẫu bình thường có \(I_{{\rm out},k}=0\).
+
+\topic{Ghép lại thời gian}
+Nếu \(\Delta t_{\rm sync}=+0.02\) giây, mẫu tại \(1.00\) giây được ghi thành \(1.02\) giây. Thuật toán trừ độ lệch này trong \eqref{eq:clock} trước khi ghép GPS với IMU.
+
+\newpage
+\section{Các tệp đầu ra}
+Mỗi bộ dữ liệu gồm ba tệp CSV và một tệp JSON. Trong CSV, \(t\) tính bằng giây. Tọa độ tính bằng mét, vận tốc tính bằng m/s và các góc tính bằng radian.
+
+\begin{tabularx}{\linewidth}{@{}l Y Y@{}}
+\toprule
+\textbf{Tệp} & \textbf{Baseline 2D} & \textbf{Advanced 3D}\\
+\midrule
+\texttt{imu.csv} &
+\texttt{t, ax, ay, gyro} &
+\texttt{t, ax, ay, az, gx, gy, gz}\\
+\texttt{gps.csv} &
+\texttt{t, x, y} &
+\texttt{t, x, y, z}\\
+\texttt{ground\_truth.csv} &
+\texttt{t, x, y, vx, vy, theta, omega} &
+\texttt{t, x, y, z, vx, vy, vz, roll, pitch, yaw, bax, bay, baz, bgx, bgy, bgz}\\
+\texttt{metadata.json} &
+Chế độ, phương trình, thời lượng, tần số, mức nhiễu và seed. &
+Thêm cấu hình bias, trọng lực, ăng-ten, lệch thời gian, khoảng mất GPS và số điểm ngoại lai.\\
+\bottomrule
+\end{tabularx}
+
+\subsection{Kiểm tra số dòng của một bộ Baseline}
+Với thời lượng \(T\) và bước GPS \(s\), đánh số mẫu từ 0 và tính cả mốc ban đầu.
+Số dòng dữ liệu, sau khi loại dòng tiêu đề, là
+\begin{align}
+ N_{\rm IMU}&=\operatorname{round}(T f_{\rm IMU})+1,\\
+ N_{\rm GPS}&=\left\lfloor\frac{N_{\rm IMU}-1}{s}\right\rfloor+1.
+\end{align}
+Ví dụ \(T=30\) giây, \(f_{\rm IMU}=50\) Hz và \(f_{\rm GPS}=2\) Hz cho \(s=25\).
+Khi đó \texttt{imu.csv} và \texttt{ground\_truth.csv} đều có 1\,501 dòng dữ liệu, còn \texttt{gps.csv} có 61 dòng. Trong Advanced, số dòng GPS còn phụ thuộc các khoảng mất tín hiệu.
+
+\section{Vai trò của ground truth và seed}
+Ground truth cung cấp giá trị chuẩn để bộ đánh giá tính sai số. Ví dụ, với \(N\) vị trí ước lượng
+\(\hat p_i\) và vị trí thật \(p_i\) ở cùng thời điểm, sai số vị trí được tính bằng
+\begin{equation}\label{eq:rmse}
+  \operatorname{RMSE}_p =
+  \sqrt{\frac{1}{N}\sum_{i=1}^N\lVert\hat p_i-p_i\rVert_2^2}.
+\end{equation}
+Seed là giá trị khởi tạo bộ sinh số ngẫu nhiên. Cùng phiên bản chương trình, cùng cấu hình và cùng seed sẽ tái tạo được chuỗi nhiễu. Trong chế độ Fourier, seed còn chi phối hình dạng quỹ đạo.
+
+\noteBox{So sánh hai thuật toán}{Tạo bộ dữ liệu một lần và cho cả hai thuật toán đọc cùng các tệp. Giữ lại \texttt{metadata.json} để lần sau có thể tái tạo điều kiện thí nghiệm.}
+\end{document}
